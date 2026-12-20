@@ -1,0 +1,11 @@
+{% extends "race/base.html" %}
+{% block content %}
+<h1>Delete {{ object.name }}?</h1>
+<div class="panel">
+  <p>Races already run keep the minimum lap they were run with.</p>
+  <form method="post">{% csrf_token %}
+    <button class="btn stop" type="submit">Delete</button>
+    <a class="btn" href="{% url 'track_list' %}">Cancel</a>
+  </form>
+</div>
+{% endblock %}

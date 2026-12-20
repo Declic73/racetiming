@@ -1,0 +1,127 @@
+{% extends "race/base.html" %}
+{% block title %}{{ race.name }} – results{% endblock %}
+{% block nav %}{% endblock %}
+{% block head %}
+<style>
+  .sheet-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-end; gap:1rem; margin-bottom:1rem; }
+  .sheet-head h1 { margin:0; }
+  .sheet-head .meta { color:var(--muted); }
+  .sheet-actions { display:flex; gap:.6rem; }
+  .results td.pos { font-weight:800; width:3rem; }
+  .results .sb { color:var(--sb); font-weight:800; }
+  .laps-table { font-size:.85rem; }
+  .laps-table th, .laps-table td { padding:.25rem .45rem; white-space:nowrap; }
+  .laps-table td.best { font-weight:800; color:var(--ok); }
+  .laps-table td.counted { text-decoration:underline; text-underline-offset:3px; }
+  .laps-wrap { overflow-x:auto; }
+  .provisional { color:var(--warn); font-weight:700; }
+  .pos-chart { width:100%; height:auto; display:block; }
+  .pos-chart .rows line { stroke:var(--line-soft); }
+  .pos-chart .ticks line { stroke:var(--line-soft); stroke-dasharray:3 4; }
+  .pos-chart .ticks text { fill:var(--muted); font-size:12px; text-anchor:middle; font-variant-numeric:tabular-nums; }
+  .pos-chart polyline { fill:none; stroke-width:3; stroke-linejoin:round; stroke-linecap:round; }
+  .pos-chart circle { stroke:var(--panel); stroke-width:1.5; }
+  .pos-chart .label { font-size:13px; font-weight:700; dominant-baseline:middle; }
+  .pos-chart .label .p { fill:var(--muted); font-weight:600; }
+  @media print {
+    @page { size:A4; margin:12mm; }
+    body { background:#fff !important; color:#000 !important; }
+    main { padding:0 !important; max-width:none !important; }
+    .no-print, .sim-banner { display:none !important; }
+    .panel { box-shadow:none !important; border:1px solid #bbb !important; background:#fff !important; break-inside:avoid; }
+    .laps-panel { break-inside:auto; }
+    a { color:inherit !important; text-decoration:none !important; }
+    .laps-table td.best, .results .sb { color:#000 !important; }
+    .pos-chart { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    tr { break-inside:avoid; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="sheet-head">
+  <div>
+    <h1>{{ race.name }}</h1>
+    <div class="meta">
+      {% if race.event %}{{ race.event.name }} · {% endif %}
+      {% if race.started_at %}{{ race.started_at|date:"j F Y" }} · start {{ race.started_at|time:"H:i" }}{% else %}not started{% endif %} ·
+      {% if race.mode == "laps" %}{{ race.target_laps }} laps{% elif race.mode == "time" %}{{ race.duration_minutes }} minutes + finish lap{% else %}qualifying {{ race.duration_minutes }} min, best {{ race.quali_laps }}{% if race.quali_consecutive %} consecutive{% endif %} lap{{ race.quali_laps|pluralize }}{% endif %}
+      {% if provisional %} · <span class="provisional">provisional</span>{% endif %}
+    </div>
+  </div>
+  <div class="sheet-actions no-print">
+    <a class="btn" href="{% url 'race_detail' race.pk %}">← Race</a>
+    <button class="btn primary" type="button" onclick="window.print()">🖨 Print</button>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Result</h2>
+  <table class="results">
+    <thead><tr><th>Pos</th><th>No.</th><th>Name</th><th class="num">Laps</th>
+      {% if race.mode == "quali" %}<th class="num">Best {{ race.quali_laps }}{% if race.quali_consecutive %} consec.{% endif %}</th><th>Laps used</th>
+      {% else %}<th class="num">Total</th>{% endif %}
+      <th class="num">Gap</th><th class="num">Best lap</th><th class="num">Average</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <td class="pos">{{ row.position }}</td>
+        <td>{{ row.s.entrant.number }}</td>
+        <td><a href="{% url 'race_driver' race.pk row.s.entrant.transponder %}"><strong>{{ row.s.entrant.name }}</strong></a>
+          {% if row.s.status and row.s.laps %} <span class="pill">{{ row.s.status }}</span>{% endif %}</td>
+        <td class="num">{{ row.s.laps|length }}</td>
+        {% if race.mode == "quali" %}<td class="num"><strong>{{ row.quali }}</strong></td><td>{{ row.used }}</td>
+        {% else %}<td class="num">{{ row.total }}</td>{% endif %}
+        <td class="num">{{ row.s.gap }}</td>
+        <td class="num"><span class="{% if row.best_is_fastest %}sb{% endif %}">{{ row.best }}</span></td>
+        <td class="num">{{ row.average }}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="9" class="muted">No drivers.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if fastest_by %}<p class="muted">Fastest lap: <strong>{{ fastest }}</strong> by {{ fastest_by }}.</p>{% endif %}
+  {% if not provisional %}<p class="muted">{% if race.mode == "quali" %}DNS: no lap.{% else %}DNF: started but did not take the flag
+    (no crossing after it), ranked on the laps driven. DNS: never crossed the line.{% endif %}</p>{% endif %}
+</div>
+
+{% if position_chart %}{% with c=position_chart %}
+<div class="panel" id="positions">
+  <h2>Positions lap by lap</h2>
+  <p class="muted" style="margin-top:0">Each driver's position after every lap{% if c.x_ticks.0.text == "Grid" %}, from the starting grid{% endif %}.</p>
+  <svg class="pos-chart" viewBox="0 0 {{ c.width }} {{ c.height }}" role="img" aria-label="Positions lap by lap">
+    <g class="rows">{% for y in c.rows %}<line x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ y }}" y2="{{ y }}"/>{% endfor %}</g>
+    <g class="ticks">{% for t in c.x_ticks %}<line x1="{{ t.x }}" x2="{{ t.x }}" y1="{{ c.top }}" y2="{{ c.bottom }}"/>
+      <text x="{{ t.x }}" y="{{ c.height|add:-12 }}">{{ t.text }}</text>{% endfor %}</g>
+    {% for line in c.lines %}
+      <g style="color:{{ line.colour }}">
+        <polyline points="{{ line.points }}" stroke="currentColor"/>
+        {% for d in line.dots %}<circle cx="{{ d.x }}" cy="{{ d.y }}" r="4" fill="currentColor"/>{% endfor %}
+        <text class="label" x="{{ c.left|add:-10 }}" y="{{ line.start_y }}" text-anchor="end" fill="currentColor"><tspan class="p">{{ line.start }}</tspan> {{ line.name }}</text>
+        <text class="label" x="{{ line.end_x|add:10 }}" y="{{ line.end_y }}" fill="currentColor">{{ line.name }} <tspan class="p">P{{ line.end }}</tspan></text>
+      </g>
+    {% endfor %}
+  </svg>
+</div>
+{% endwith %}{% endif %}
+
+{% if lap_table %}
+<div class="panel laps-panel">
+  <h2>Lap times</h2>
+  <p class="muted" style="margin-top:0">Bold: each driver's best lap.{% if race.mode == "quali" %} Underlined: laps counted for the qualifying result.{% endif %}</p>
+  <div class="laps-wrap">
+    <table class="laps-table">
+      <thead><tr><th>Lap</th>{% for s in standings %}<th class="num">{% if s.entrant.number %}#{{ s.entrant.number }} {% endif %}{{ s.entrant.name }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for n, cells in lap_table %}
+        <tr><td>{{ n }}</td>{% for text, best, counted in cells %}<td class="num{% if best %} best{% endif %}{% if counted %} counted{% endif %}">{{ text }}</td>{% endfor %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if auto_print %}<script>addEventListener("load", () => setTimeout(() => window.print(), 300));</script>{% endif %}
+{% endblock %}

@@ -1,0 +1,52 @@
+{% extends "race/base.html" %}
+{% block title %}Training – Race timing{% endblock %}
+{% block head %}
+<style>
+  main.training { max-width:none; padding:1.2vw 2vw; }
+  .t-head { display:flex; align-items:center; gap:1rem 2rem; flex-wrap:wrap; margin-bottom:1vw; }
+  .t-head h1 { margin:0; font-size:2.6vw; letter-spacing:-.03em; }
+  .t-head .since { color:var(--muted); font-size:1.2vw; }
+  .t-head .actions { margin-left:auto; display:flex; gap:.5rem; flex-wrap:wrap; }
+</style>
+{% endblock %}
+{% block main_class %}training{% endblock %}
+{% block content %}
+<div class="t-head">
+  <h1>Training</h1>
+  <span class="since">session since <strong id="since">{{ session.started_at|time:"H:i" }}</strong> · <span id="crowd">every driver of the session</span></span>
+  <div class="actions">
+    <button class="btn sound" data-opt="beep" type="button" title="Beep on every passing">🔔 Beep</button>
+    <button class="btn sound" data-opt="laps" type="button" title="Say the driver name and lap time on every lap">🗣 Lap times</button>
+    <button class="btn sound" data-opt="fastest" type="button" title="Announce each new fastest lap">🟣 Fastest lap</button>
+    <button class="btn" id="fullscreen" type="button">⛶ Full screen</button>
+    <form class="inline" method="post" action="{% url 'training_new' %}" onsubmit="return confirm('Start a new session? Best laps restart from zero.')">
+      {% csrf_token %}<button class="btn" type="submit">↺ New session</button>
+    </form>
+  </div>
+</div>
+<div id="hint" class="sound-hint">🔊 Click anywhere on the page to turn the sound back on.</div>
+<div id="announce"></div>
+<table id="drivers" class="live-board">
+  <thead><tr><th></th><th>Driver</th><th></th><th class="num">Current lap</th><th class="num">Best lap</th><th class="num">Last lap</th><th class="num">Laps</th></tr></thead>
+  <tbody><tr><td class="empty" colspan="7">Loading…</td></tr></tbody>
+</table>
+{% endblock %}
+{% block scripts %}
+{% include "race/_sound.html" %}
+{% include "race/_training.html" %}
+<script>
+  const opts = Sound.options("trainingSound", {beep: false, laps: false, fastest: false}, [...document.querySelectorAll(".btn.sound")],
+    opt => opt === "beep" ? Sound.beep() : Sound.say(opt === "laps" ? "Lap times on" : "Fastest lap announcements on"),
+    "training");
+  Sound.offerUnlock(document.getElementById("hint"));
+  document.getElementById("fullscreen").addEventListener("click", () =>
+    document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
+
+  startTraining({
+    url: "{% url 'training_live' %}", opts, table: document.getElementById("drivers"), announce: document.getElementById("announce"),
+    assignUrl: "{% url 'competitor_new' %}?transponder=",
+    onData: data => { document.getElementById("since").textContent = data.session_started; },
+    onCrowd: text => { document.getElementById("crowd").textContent = text || "every driver of the session"; },
+  });
+</script>
+{% endblock %}

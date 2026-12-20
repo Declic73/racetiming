@@ -1,0 +1,27 @@
+{% extends "race/base.html" %}
+{% block content %}
+<h1>Track <a class="btn primary small" href="{% url 'track_new' %}">+ Add</a></h1>
+<div class="panel">
+  <p class="muted" style="margin-top:0">The current track's minimum lap applies everywhere: any lap faster than it is discarded as a
+    double read, in training, qualifying and races. A race takes it when it starts, so finished results never change.
+    Where the grid stands does not need setting: a first crossing sooner than the minimum lap after a race start is the
+    drive over the line from the grid and only opens lap 1, so only full laps count.</p>
+  <table>
+    <thead><tr><th>Logo</th><th>Name</th><th class="num">Minimum lap</th><th></th><th></th></tr></thead>
+    <tbody>
+    {% for t in object_list %}
+      <tr>
+        <td>{% if t.logo %}<img src="{{ t.logo_url }}" alt="{{ t.name }}" style="height:2.6rem;max-width:7rem;object-fit:contain;background:#fff;border-radius:6px;padding:2px">{% else %}<span class="muted">–</span>{% endif %}</td>
+        <td><strong>{{ t.name }}</strong></td>
+        <td class="num">{{ t.min_lap_seconds|floatformat:"-1" }} s</td>
+        <td>{% if t.pk == current.pk %}<span class="pill ok">Current track</span>{% else %}
+          <form class="inline" method="post" action="{% url 'track_use' t.pk %}">{% csrf_token %}
+            <button class="btn small" type="submit">Use this track</button></form>{% endif %}</td>
+        <td class="num"><a class="btn small" href="{% url 'track_edit' t.pk %}">Edit</a>
+          {% if t.pk != current.pk %}<a class="btn small" href="{% url 'track_delete' t.pk %}">Delete</a>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

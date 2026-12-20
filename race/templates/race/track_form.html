@@ -1,0 +1,12 @@
+{% extends "race/base.html" %}
+{% block content %}
+<h1>{% if object %}Edit {{ object.name }}{% else %}New track{% endif %}</h1>
+<div class="panel">
+  <form method="post" class="stacked" enctype="multipart/form-data">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button class="btn primary" type="submit">Save</button>
+    <a class="btn" href="{% url 'track_list' %}">Cancel</a>
+  </form>
+</div>
+{% endblock %}

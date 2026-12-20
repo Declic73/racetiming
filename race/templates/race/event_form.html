@@ -1,0 +1,55 @@
+{% extends "race/base.html" %}
+{% block head %}
+<style>
+  .sections { display:grid; gap:1.2rem; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); }
+  .sections .panel h2 { margin-bottom:1rem; }
+</style>
+{% endblock %}
+{% block content %}
+<h1>{% if object %}Edit {{ object.name }}{% else %}Plan a race day{% endif %}</h1>
+{% if object %}<p class="muted">Saving re-plans heats, finals and schedule as long as no race of the day has started.</p>
+{% else %}<p class="muted">Drivers ticked: those who crossed the line in the past {{ recent_minutes }} minutes.</p>{% endif %}
+<form method="post" class="stacked">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  <div class="sections">
+    {% for title, fields in sections %}
+      <div class="panel">
+        <h2>{{ title }}</h2>
+        {% for field in fields %}
+          <p>{{ field.label_tag }} {{ field }}
+            {% if field.help_text %}<span class="helptext">{{ field.help_text }}</span>{% endif %}
+            {{ field.errors }}</p>
+        {% endfor %}
+      </div>
+    {% endfor %}
+  </div>
+  <button class="btn primary big" type="submit">{% if object %}Save{% else %}📋 Plan the race day{% endif %}</button>
+  <a class="btn" href="{% if object %}{% url 'event_detail' object.pk %}{% else %}{% url 'event_list' %}{% endif %}">Cancel</a>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+  // A compact day ignores the finish time: it is hidden while Compact day is ticked.
+  const compact = document.getElementById("id_compact"), endTime = document.getElementById("id_end_time");
+  if (compact && endTime) {
+    const showEnd = () => { endTime.closest("p").hidden = compact.checked; };
+    compact.addEventListener("change", showEnd);
+    showEnd();
+  }
+  // Rounds counted can never be more than the rounds driven: their maximum follows the number of rounds as it is
+  // typed, and a value above it comes down with it (0 still means every round).
+  for (const [counted, rounds] of [["counted_rounds", "quali_rounds"], ["final_counted_rounds", "final_rounds"]]) {
+    const c = document.getElementById("id_" + counted), r = document.getElementById("id_" + rounds);
+    if (!c || !r) continue;
+    const sync = () => {
+      const max = parseInt(r.value, 10);
+      if (!(max >= 1)) return;
+      c.max = max;
+      if (parseInt(c.value, 10) > max) c.value = max;
+    };
+    r.addEventListener("input", sync);
+    sync();
+  }
+</script>
+{% endblock %}

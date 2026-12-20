@@ -1,0 +1,23 @@
+{% extends "race/base.html" %}
+{% block content %}
+<h1>Race days <a class="btn primary small" href="{% url 'event_new' %}">+ Plan a race day</a></h1>
+<div class="panel">
+  <table>
+    <thead><tr><th>Name</th><th>Date</th><th class="num">Drivers</th><th class="num">Races</th><th></th></tr></thead>
+    <tbody>
+    {% for e in object_list %}
+      <tr>
+        <td><a href="{% url 'event_detail' e.pk %}"><strong>{{ e.name }}</strong></a></td>
+        <td>{{ e.date }} · {{ e.start_time|time:"H:i" }}</td>
+        <td class="num">{{ e.competitors.count }}</td>
+        <td class="num">{{ e.races.count }}</td>
+        <td class="num"><a class="btn small" href="{% url 'event_detail' e.pk %}">Open</a>
+          <a class="btn small" href="{% url 'event_delete' e.pk %}">Delete</a></td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="5" class="muted">No race day planned yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

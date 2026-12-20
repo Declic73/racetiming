@@ -1,0 +1,330 @@
+{% extends "race/base.html" %}
+{% block title %}{{ event.name }} – Race day{% endblock %}
+{% block head %}
+<style>
+  .event-head { display:flex; flex-wrap:wrap; align-items:center; gap:.8rem 2rem; margin-bottom:1rem; }
+  .event-head h1 { margin:0; }
+  .event-head .actions { margin-left:auto; display:flex; gap:.5rem; flex-wrap:wrap; }
+  .next { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem 1.5rem; font-size:1.1rem; }
+  .next .auto-start { display:flex; gap:.5rem; align-items:center; }
+  .next .auto-help { flex-basis:100%; margin:0; font-size:.9rem; }
+  .day-span { font-size:1.1rem; margin:0 0 1rem; }
+  .day-span .late { color:var(--warn); font-weight:700; }
+  #schedule td { vertical-align:middle; }
+  #schedule .time { width:10.5rem; font-size:1.25rem; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #schedule .time input { font:inherit; font-size:1.15rem; font-weight:700; width:5.2rem; padding:.25rem .45rem; font-variant-numeric:tabular-nums;
+                          border-radius:8px; border:1px solid var(--line); background:var(--input); color:var(--fg); }
+  #schedule .drivers { color:var(--muted); font-size:.9rem; }
+  #schedule .drivers .bump { color:var(--fg); margin-right:.1rem; }
+  #schedule tr.block td { padding-top:1.1rem; color:var(--muted); font-weight:700; text-transform:uppercase;
+                          letter-spacing:.05em; font-size:.85rem; border-bottom:2px solid var(--line); }
+  #schedule tr.lunch td { background:color-mix(in srgb, var(--warn) 12%, transparent); font-weight:700; }
+  #schedule tr.is-next td { background:color-mix(in srgb, var(--accent) 14%, transparent); }
+  #schedule tr.is-next td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
+  #schedule tr.done td { opacity:.55; }
+  #schedule tr.changed .time input { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); }
+  #schedule tr.final td:first-child { box-shadow: inset 4px 0 0 var(--sb); }
+  .schedule-tools { display:flex; flex-wrap:wrap; gap:.6rem 1.2rem; align-items:center; margin-top:.9rem; }
+  .delay { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin-top:.8rem; }
+  .delay input { width:5rem; padding:.35rem .5rem; }
+  .round small { color:var(--muted); }
+  .round .quali-time { display:block; font-size:.8rem; color:var(--muted); font-variant-numeric:tabular-nums; }
+  /* Combined finals table: one colour band per final. */
+  .combined-finals tr.final-band td { background:color-mix(in srgb, var(--band) 13%, transparent); }
+  .combined-finals tr.final-band td:first-child { box-shadow:inset 4px 0 0 var(--band); }
+  .combined-finals tr.group-start td { border-top:3px solid var(--band); }
+  .combined-finals tr.final-A { --band:var(--accent); }
+  .combined-finals tr.final-B { --band:var(--sb); }
+  .combined-finals tr.final-C { --band:var(--ok); }
+  .combined-finals tr.final-D { --band:var(--warn); }
+  .combined-finals tr.final-E, .combined-finals tr.final-F { --band:var(--bad); }
+  .final-badge { display:inline-grid; place-items:center; min-width:1.8em; height:1.8em; border-radius:6px; font-weight:800;
+                 background:var(--band); color:#fff; }
+  /* The race a round was driven in (A1, B2 …), in that final's colour. */
+  .combined-finals .drove { display:inline-block; font-size:.72rem; font-weight:800; padding:0 .35em; border-radius:4px;
+                            color:#fff; background:var(--band); vertical-align:1px; }
+  .combined-finals .drove.final-A { --band:var(--accent); }
+  .combined-finals .drove.final-B { --band:var(--sb); }
+  .combined-finals .drove.final-C { --band:var(--ok); }
+  .combined-finals .drove.final-D { --band:var(--warn); }
+  .total { font-weight:800; font-size:1.1rem; }
+  .add-drivers .pick { display:flex; flex-wrap:wrap; gap:.45rem; margin:.4rem 0 1rem; }
+  .add-drivers .pick label { display:inline-flex; align-items:center; gap:.45rem; padding:.35rem .7rem; border:1px solid var(--line);
+                             border-radius:999px; cursor:pointer; }
+  .add-drivers .pick label:has(input:checked) { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
+  .add-drivers .seen { color:var(--ok); font-size:.8rem; font-weight:700; }
+  .add-drivers .new-driver { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin-bottom:1rem; }
+  .add-drivers .new-driver input { padding:.4rem .55rem; }
+  @media print {
+    .combined-finals td, .final-badge { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    .combined-finals tr.final-A, .combined-finals .drove.final-A { --band:#2563eb !important; }
+    .combined-finals tr.final-B, .combined-finals .drove.final-B { --band:#9333ea !important; }
+    .combined-finals tr.final-C, .combined-finals .drove.final-C { --band:#15803d !important; }
+    .combined-finals tr.final-D, .combined-finals .drove.final-D { --band:#c2410c !important; }
+    .combined-finals .drove { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    nav, .no-print, .messages { display:none !important; }
+    :root, [data-theme] { --bg:#fff; --panel:#fff; --panel-hi:#fff; --fg:#000; --muted:#333; --line:#999; --line-soft:#999; --accent:#000;
+                          --sb:#000; --warn:#000; --glow-1:transparent; --glow-2:transparent; --shadow:none; }
+    main { max-width:none; padding:0; }
+    .panel { border:0; padding:0; break-inside:avoid; }
+    h2::before { display:none; }
+    #schedule tr.is-next td, #schedule tr.done td { background:none; opacity:1; }
+    #schedule .time input { border:0; padding:0; background:none; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="event-head">
+  <div>
+    <h1>{{ event.name }}</h1>
+    <span class="muted">{{ event.date|date:"l j F Y" }} · {{ event.competitors.count }} drivers · max {{ event.max_per_race }} per race ·
+      {{ event.quali_rounds }} qualifying round{{ event.quali_rounds|pluralize }}{% if event.quali_open %} open to all{% endif %} of {{ event.quali_minutes }} min (best {{ event.quali_laps }}{% if event.quali_consecutive %} consecutive{% endif %} lap{{ event.quali_laps|pluralize }}) ·
+      {{ final_count }} final{{ final_count|pluralize }}{% if event.final_rounds > 1 %} × {{ event.final_rounds }} rounds{% endif %} of {% if event.final_mode == "laps" %}{{ event.final_laps }} laps{% else %}{{ event.final_minutes }} min{% endif %}</span>
+  </div>
+  <div class="actions no-print">
+    {% if event.closed_at %}
+      <span class="pill">Ended {{ event.closed_at|time:"H:i" }}</span>
+      <form class="inline" method="post" action="{% url 'event_close' event.pk %}">{% csrf_token %}
+        <button class="btn" type="submit" name="action" value="reopen">↺ Reopen</button></form>
+    {% else %}
+      {% if today %}
+      <form class="inline" method="post" action="{% url 'event_monitor' event.pk %}">{% csrf_token %}
+        <button class="btn{% if event.monitor_screen == 'podium' %} go{% endif %}" type="submit" name="screen" value="podium"
+                title="The monitor shows the podium until set back to automatic (a race on track or counting down goes first)">🏆 Show podium</button>
+        <button class="btn{% if event.monitor_screen == 'standings' %} go{% endif %}" type="submit" name="screen" value="standings"
+                title="The monitor shows the overall standings until set back to automatic (a race on track or counting down goes first)">📊 Show standings</button>
+        {% if event.monitor_screen %}<button class="btn" type="submit" name="screen" value="" title="The monitor follows the day again">↺ Monitor automatic</button>{% endif %}
+      </form>
+      {% endif %}
+      <form class="inline" method="post" action="{% url 'event_close' event.pk %}"
+            onsubmit="return confirm('End this race day officially? No more races start automatically and the monitor goes back to training.')">{% csrf_token %}
+        <button class="btn stop" type="submit" name="action" value="end" title="No more automatic starts; the monitor goes back to training">🏁 End race day</button></form>
+    {% endif %}
+    <button class="btn" type="button" onclick="window.print()">🖨 Print schedule</button>
+    <a class="btn" href="{% url 'event_edit' event.pk %}">Edit / re-plan</a>
+    <a class="btn" href="{% url 'event_delete' event.pk %}">Delete</a>
+  </div>
+</div>
+
+{% if next_race and not event.closed_at %}
+<div class="panel next no-print">
+  <span>Next: <strong>{{ next_race.name }}</strong>{% if next_race.scheduled_at %} · planned {{ next_race.scheduled_at|time:"H:i" }}{% endif %}
+    {% if next_race.state != "ready" %}<span class="pill ok">{{ next_race.state }}</span>{% endif %}</span>
+  <a class="btn go big" href="{% url 'race_detail' next_race.pk %}">▶ Open {{ next_race.name }}</a>
+  <a class="btn" href="{% url 'monitor' %}" target="monitor" title="The one monitor page: shows the race of the moment, else training">🖥 Monitor</a>
+  <form class="inline auto-start" method="post" action="{% url 'event_auto' event.pk %}">{% csrf_token %}
+    {% if event.auto_start %}
+      <span class="pill ok">Automatic starts on</span>
+      <button class="btn small" type="submit" name="on" value="0">⏸ Pause</button>
+    {% else %}
+      <span class="pill warn">Automatic starts paused</span>
+      <button class="btn small" type="submit" name="on" value="1">▶ Resume</button>
+    {% endif %}
+  </form>
+  <p class="muted auto-help">{% if event.auto_start %}The day runs by itself: each race's start is set 10 to 5 minutes before its planned time
+    (always at least 5 minutes ahead, so it can be announced) and each race ends when everyone has finished. When qualifying is over, the finals
+    are filled from its ranking.
+    Cancelling a start on a race page holds the day at that race until you start it by hand or delay the remaining races.{% else %}Start and end each race from its page.{% endif %}</p>
+</div>
+{% endif %}
+
+{% if can_add %}
+<div class="panel no-print">
+  <h2>Add drivers</h2>
+  <p class="muted" style="margin-top:0">No race has started yet: adding drivers re-plans the heats, finals and schedule (times edited by hand are
+    planned again). Drivers who crossed the line in the past {{ recent_minutes }} minutes come first.</p>
+  <form class="add-drivers" method="post" action="{% url 'event_add_drivers' event.pk %}">{% csrf_token %}
+    {% if addable %}
+    <div class="pick">
+      {% for c, seen in addable %}
+        <label><input type="checkbox" name="drivers" value="{{ c.pk }}"> {{ c.name }}{% if c.number %} <span class="muted">#{{ c.number }}</span>{% endif %}
+          {% if seen %}<span class="seen" title="Crossed the line at {{ seen|time:'H:i' }}">● {{ seen|time:"H:i" }}</span>{% endif %}</label>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <div class="new-driver">
+      <strong>New driver:</strong>
+      <input name="new-name" placeholder="Name" aria-label="Name" maxlength="100">
+      <input name="new-number" placeholder="No." aria-label="Race number" maxlength="10" size="5">
+      <input name="new-transponder" placeholder="Transponder" aria-label="Transponder" maxlength="32" list="unknown-seen">
+      {% if unknown_seen %}<datalist id="unknown-seen">{% for t in unknown_seen %}<option value="{{ t }}">{% endfor %}</datalist>
+        <span class="muted">{{ unknown_seen|length }} unknown transponder{{ unknown_seen|pluralize }} seen lately: pick one in the field.</span>{% endif %}
+    </div>
+    <button class="btn primary" type="submit">+ Add and re-plan</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="panel">
+  <h2>Schedule</h2>
+  {% if planned_end %}
+  <p class="day-span">First race <strong>{{ races.0.scheduled_at|time:"H:i" }}</strong> · last race ends about
+    <strong>{{ planned_end|time:"H:i" }}</strong> · {% if event.compact %}compact day{% else %}wanted by {{ event.end_time|time:"H:i" }}{% endif %}
+    {% if late_minutes %}<span class="late">· {{ late_minutes }} min late</span>{% endif %}</p>
+  {% endif %}
+  <form method="post" action="{% url 'event_schedule' event.pk %}" id="schedule-form">{% csrf_token %}
+  <table id="schedule">
+    <thead><tr><th>Time</th><th>Race</th><th>Drivers</th><th>Format</th><th class="no-print">State</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      {% if row.kind == "heading" %}
+        <tr class="block"><td colspan="5">{{ row.label }}</td></tr>
+      {% elif row.kind == "lunch" %}
+        <tr class="lunch">
+          <td class="time"><input class="sched-time time24" type="text" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off"
+                pattern="\s*([01]?[0-9]|2[0-3])[:.]?[0-5][0-9]\s*" name="lunch_at" value="{{ row.start|time:'H:i' }}" aria-label="Lunch start (24-hour)"></td>
+          <td colspan="4">🍽 Lunch break · {{ event.lunch_minutes }} min</td>
+        </tr>
+      {% else %}{% with r=row.race %}
+        <tr class="{% if r == next_race %}is-next{% endif %} {% if r.state == 'finished' %}done{% endif %} {% if r.stage == 'final' %}final{% endif %}">
+          <td class="time">{% if r.start_us is None %}<input class="sched-time time24" type="text" inputmode="numeric" maxlength="5" placeholder="HH:MM"
+                autocomplete="off" pattern="\s*([01]?[0-9]|2[0-3])[:.]?[0-5][0-9]\s*" name="time_{{ r.pk }}"
+                value="{{ r.scheduled_at|time:'H:i' }}" aria-label="Start of {{ r.name }}">{% else %}{{ r.scheduled_at|time:"H:i" }}{% endif %}</td>
+          <td><a href="{% url 'race_detail' r.pk %}"><strong>{{ r.name }}</strong></a></td>
+          <td class="drivers">
+            {% for c, mark in r.lineup %}{% if mark %}<strong class="bump" title="{% if mark == '↑' %}bumped up{% else %}bumped down{% endif %} after the previous round">{{ mark }}</strong>{% endif %}{% if c.number %}#{{ c.number }} {% endif %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% empty %}
+              {% if r.stage == "final" %}from the qualifying ranking{% else %}–{% endif %}{% endfor %}</td>
+          <td>{% if r.mode == "laps" %}{{ r.target_laps }} laps{% else %}{{ r.duration_minutes }} min{% endif %}</td>
+          <td class="no-print"><span class="pill {% if r.state == 'running' %}ok{% elif r.state == 'scheduled' %}warn{% endif %}">{{ r.state }}</span>
+            {% if r.auto_held %}<span class="pill warn" title="Start cancelled: the day waits until it is started by hand or delayed">held</span>{% endif %}</td>
+        </tr>
+      {% endwith %}{% endif %}
+    {% endfor %}
+    </tbody>
+  </table>
+  <div class="schedule-tools no-print">
+    <label><input type="checkbox" id="shift" checked> Changing a time also moves every later race by the same amount</label>
+    <button class="btn" type="submit" id="save-schedule">💾 Save schedule</button>
+  </div>
+  </form>
+  <form class="delay no-print" method="post" action="{% url 'event_delay' event.pk %}">{% csrf_token %}
+    <span class="muted">Running late? Move every race not started yet (a start already set too) by</span>
+    <button class="btn small" name="minutes" value="5">+5 min</button>
+    <button class="btn small" name="minutes" value="10">+10 min</button>
+    <input type="number" name="minutes" placeholder="min" aria-label="Minutes">
+    <button class="btn small" type="submit">Move</button>
+  </form>
+</div>
+
+<div class="panel">
+  <h2>Qualifying ranking</h2>
+  <p class="muted" style="margin-top:0">Each round ranks all its heats together on the best {{ event.quali_laps }}{% if event.quali_consecutive %} consecutive{% endif %} lap{{ event.quali_laps|pluralize }}.
+    Points: 1st 0, 2nd 2, 3rd 3 …; no qualifying time: after the finishers by laps then average lap; no lap at all: {{ event.competitors.count }}.
+    Lowest total wins{% if event.counted_rounds %} (best {{ event.counted_rounds }} of {{ event.quali_rounds }} rounds count){% endif %}; ties: lower average lap time.</p>
+  <table>
+    <thead><tr><th>Pos</th><th>No.</th><th>Name</th>{% for n in rounds %}<th class="num">Q{{ n }}</th>{% endfor %}<th class="num">Points</th>
+      <th class="num" title="Best qualifying result over the rounds">Best {{ event.quali_laps }}{% if event.quali_consecutive %} consec.{% endif %} lap{{ event.quali_laps|pluralize }}</th>
+      <th class="num">Avg lap</th><th>Final</th></tr></thead>
+    <tbody>
+    {% for row, places, final, avg, best in ranking %}
+      <tr>
+        <td><strong>{% if row.rounds %}{{ row.position }}{% else %}–{% endif %}</strong></td>
+        <td>{{ row.entrant.number }}</td>
+        <td><strong>{{ row.entrant.name }}</strong></td>
+        {% for place, quali_time in places %}
+          <td class="num round">{% include "race/_round_place.html" %}{% if quali_time %}<span class="quali-time">{{ quali_time }}</span>{% endif %}</td>
+        {% endfor %}
+        <td class="num total">{% if row.rounds %}{{ row.total }}{% else %}–{% endif %}</td>
+        <td class="num"><strong>{{ best }}</strong></td>
+        <td class="num">{{ avg }}</td>
+        <td>{% if row.rounds %}{{ final|default:"–" }}{% else %}–{% endif %}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="8" class="muted">No drivers in this race day.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <form class="no-print" method="post" action="{% url 'event_finals' event.pk %}" style="margin-top:1rem"
+        {% if quali_left %}onsubmit="return confirm('{{ quali_left }} qualifying race{{ quali_left|pluralize }} not finished yet. Assign the finals anyway?')"{% endif %}>
+    {% csrf_token %}
+    {% if finals_started %}
+      <span class="muted">Finals have started: drivers are fixed.</span>
+    {% else %}
+      <button class="btn primary big" type="submit">🏁 {% if finals_assigned %}Re-assign{% else %}Assign{% endif %} finals from this ranking</button>
+      <span class="muted">best drivers in {{ first_final }}, grid in ranking order{% if event.final_rounds > 1 %}, same drivers in every round{% endif %};
+        drivers without a lap in qualifying are left out, and a final left without drivers is cancelled (the races after it move up){% if quali_left %} · {{ quali_left }} qualifying race{{ quali_left|pluralize }} still to run{% endif %}</span>
+    {% endif %}
+  </form>
+</div>
+
+{% if combined_finals %}
+<div class="panel">
+  <h2>Finals result</h2>
+  <p class="muted" style="margin-top:0">All finals in one ranking (bump up / down). Each round is scored as a ladder: Final {{ combined_finals.0.0 }}'s places first,
+    then the next final after all its drivers{% if first_final_size %}: with {{ first_final_size }} drivers in Final {{ combined_finals.0.0 }}, the winner of the next final is
+    {{ first_final_size|add:1 }}th and scores {{ first_final_size|add:1 }} points{% endif %}. Drivers are placed in the final they drove in the last round.
+    Lowest total wins{% if event.final_counted_rounds %} (best {{ event.final_counted_rounds }} of {{ event.final_rounds }} rounds count){% endif %};
+    ties: lower average lap time; no lap: {{ finalists }}.</p>
+  <table class="combined-finals">
+    <thead><tr><th>Pos</th><th>Final</th><th>No.</th><th>Name</th>{% for n in final_rounds %}<th class="num">R{{ n }}</th>{% endfor %}<th class="num">Points</th><th class="num">Avg lap</th></tr></thead>
+    <tbody>
+    {% for letter, row, places, avg in combined_finals %}
+      <tr class="final-band final-{{ letter }}{% ifchanged letter %}{% if not forloop.first %} group-start{% endif %}{% endifchanged %}">
+        <td><strong>{% if row.rounds %}{{ row.position }}{% else %}–{% endif %}</strong></td>
+        <td><span class="final-badge">{{ letter }}</span></td>
+        <td>{{ row.entrant.number }}</td>
+        <td><strong>{{ row.entrant.name }}</strong></td>
+        {% for place, drove_in in places %}<td class="num round">{% if place and drove_in %}<span class="drove final-{{ drove_in.group }}" title="Driven in {{ drove_in.name }}">{{ drove_in.name }}</span> {% endif %}{% include "race/_round_place.html" %}</td>{% endfor %}
+        <td class="num total">{% if row.rounds %}{{ row.total }}{% else %}–{% endif %}</td>
+        <td class="num">{{ avg }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% for name, rows in final_results %}
+<div class="panel">
+  <h2>{{ name }} result</h2>
+  {% if event.final_rounds > 1 %}<p class="muted" style="margin-top:0">Points per round: 1st 0, 2nd 2, 3rd 3 …; no lap: {{ rows|length }}.
+    Lowest total wins{% if event.final_counted_rounds %} (best {{ event.final_counted_rounds }} of {{ event.final_rounds }} rounds count){% endif %}; ties: lower average lap time.</p>{% endif %}
+  <table>
+    <thead><tr><th>Pos</th><th>No.</th><th>Name</th>{% if event.final_rounds > 1 %}{% for n in final_rounds %}<th class="num">R{{ n }}</th>{% endfor %}<th class="num">Points</th>{% endif %}<th class="num">Avg lap</th></tr></thead>
+    <tbody>
+    {% for row, places, avg in rows %}
+      <tr>
+        <td><strong>{% if row.rounds %}{{ row.position }}{% else %}–{% endif %}</strong></td>
+        <td>{{ row.entrant.number }}</td>
+        <td><strong>{{ row.entrant.name }}</strong></td>
+        {% if event.final_rounds > 1 %}
+          {% for place in places %}<td class="num round">{% include "race/_round_place.html" %}</td>{% endfor %}
+          <td class="num total">{% if row.rounds %}{{ row.total }}{% else %}–{% endif %}</td>
+        {% endif %}
+        <td class="num">{{ avg }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endfor %}
+{% endblock %}
+{% block scripts %}
+<script>
+  // Editing a time moves the later races (and lunch) by the same amount when "shift" is ticked.
+  // Times are typed 24-hour: 18:30, 18.30 or 1830 (shown back as 18:30).
+  const toMin = v => { const m = String(v).trim().match(/^(\d{1,2})[:.]?(\d{2})$/); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : NaN; };
+  const fromMin = m => { m = ((m % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+  const times = [...document.querySelectorAll(".sched-time")], save = document.getElementById("save-schedule");
+  let dirty = false;
+  const markChanged = input => { input.closest("tr").classList.add("changed"); dirty = true; save.classList.add("primary"); };
+  times.forEach((input, i) => {
+    input.dataset.prev = input.value;
+    input.addEventListener("change", () => {
+      if (Number.isNaN(toMin(input.value))) { input.value = input.dataset.prev; return; }
+      input.value = fromMin(toMin(input.value));
+      const delta = toMin(input.value) - toMin(input.dataset.prev);
+      input.dataset.prev = input.value;
+      if (!delta) return;
+      markChanged(input);
+      if (!document.getElementById("shift").checked) return;
+      for (const later of times.slice(i + 1)) {
+        later.value = later.dataset.prev = fromMin(toMin(later.value) + delta);
+        markChanged(later);
+      }
+    });
+  });
+  document.getElementById("schedule-form").addEventListener("submit", () => { dirty = false; });
+  window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+</script>
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "race/base.html" %}
+{% block content %}
+<h1>Delete {{ object.name }}?</h1>
+<div class="panel">
+  <p>All {{ object.races.count }} races of this race day and their results are removed. Passings stay stored.</p>
+  <form method="post">{% csrf_token %}
+    <button class="btn stop" type="submit">Delete</button>
+    <a class="btn" href="{% url 'event_detail' object.pk %}">Cancel</a>
+  </form>
+</div>
+{% endblock %}

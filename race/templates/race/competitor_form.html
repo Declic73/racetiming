@@ -1,0 +1,53 @@
+{% extends "race/base.html" %}
+{% block head %}
+<style>
+  /* Car brand: click a logo (radio buttons, no long dropdown). Shown as on the monitor. */
+  .brand-picker { border:0; padding:0; margin:0 0 1.2rem; }
+  .brand-picker legend { font-weight:600; margin-bottom:.5rem; }
+  .brand-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(11rem, 1fr)); gap:.5rem; }
+  .brand-choice { display:flex; align-items:center; gap:.5rem; padding:.45rem .6rem; border:1px solid var(--line-soft);
+                  border-radius:10px; background:var(--panel-hi); cursor:pointer; font-size:1.5rem; line-height:1.2; }
+  .brand-choice input { position:absolute; opacity:0; pointer-events:none; }
+  .brand-choice small { font-size:.8rem; color:var(--muted); }
+  .brand-choice .brand-logo { width:4.8em; height:1.25em; max-width:none; margin-right:0; box-sizing:border-box; }
+  .brand-choice:hover { border-color:var(--accent); }
+  .brand-choice:has(input:checked) { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent); }
+  .brand-choice:has(input:focus-visible) { box-shadow:0 0 0 3px var(--focus); }
+  .country-grid { grid-template-columns:repeat(auto-fill, minmax(9.5rem, 1fr)); gap:.35rem; }
+  .country-grid .brand-choice { font-size:1.3rem; padding:.3rem .5rem; }
+  .country-grid small { font-size:.85rem; color:var(--fg); }
+</style>
+{% endblock %}
+{% block content %}
+<h1>{% if object %}Edit {{ object.name }}{% else %}New competitor{% endif %}</h1>
+<div class="panel">
+  <form method="post" class="stacked">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for field in form %}{% if field.name != "brand" and field.name != "country" %}
+      <p>{{ field.label_tag }} {{ field }}{% if field.help_text %}<span class="helptext">{{ field.help_text }}</span>{% endif %}</p>
+      {{ field.errors }}
+    {% endif %}{% endfor %}
+    <fieldset class="brand-picker">
+      <legend>Country <span class="muted" style="font-weight:400">· {{ form.country.help_text }}</span></legend>
+      {{ form.country.errors }}
+      <div class="brand-grid country-grid">
+        {% for radio, c in country_choices %}
+          <label class="brand-choice">{{ radio.tag }}{% if c %}<img class="country-flag" src="{{ c.flag }}" alt=""><small>{{ c.name }}</small>{% else %}<small>No country</small>{% endif %}</label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <fieldset class="brand-picker">
+      <legend>Car brand <span class="muted" style="font-weight:400">· {{ form.brand.help_text }}</span></legend>
+      {{ form.brand.errors }}
+      <div class="brand-grid">
+        {% for radio, b in brand_choices %}
+          <label class="brand-choice">{{ radio.tag }}{% if b %}{% include "race/_brand.html" %}<small>{{ b.name }}</small>{% else %}<small>No brand</small>{% endif %}</label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <button class="btn primary" type="submit">Save</button>
+    <a class="btn" href="{% url 'competitor_list' %}">Cancel</a>
+  </form>
+</div>
+{% endblock %}

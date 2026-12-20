@@ -1,0 +1,173 @@
+{% extends "race/base.html" %}
+{% block content %}
+<h1>Decoder</h1>
+{% for race in running %}
+  <div class="panel">Race running: <a href="{% url 'race_detail' race.pk %}"><strong>{{ race.name }}</strong></a></div>
+{% endfor %}
+<div class="grid">
+  <div class="panel">
+    <h2>Status</h2>
+    <table id="decoder"><tbody><tr><td class="muted">Loading…</td></tr></tbody></table>
+  </div>
+  <div class="panel">
+    <h2>Unassigned transponders <span class="muted">(last 30 min)</span></h2>
+    <p class="muted" style="margin-top:0">Pass a transponder over the loop, then give it a name.</p>
+    <table id="unknown"><thead><tr><th>Transponder</th><th class="num">Passings</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table>
+  </div>
+</div>
+<div class="panel" id="finder">
+  <h2>Find the decoder</h2>
+  <p class="muted">The decoder can get another address on the timing network. Search finds it on the cable network
+    (a few seconds); when the decoder stops answering, the collector also searches by itself and switches to it if it
+    finds exactly one.</p>
+  <div class="finder-row">
+    <span>Address in use: <strong id="address">–</strong> <span class="muted" id="address-how"></span></span>
+    <button class="btn primary" id="search" type="button">🔍 Search the network</button>
+  </div>
+  <div id="search-result" hidden></div>
+  <div class="finder-row">
+    <form method="post" action="{% url 'decoder_connect' %}" class="finder-row">{% csrf_token %}
+      <label>Or type its IP address <input name="host" required placeholder="192.168.1.100" inputmode="decimal"
+             aria-label="Decoder IP address"></label>
+      <button class="btn" type="submit">Connect</button>
+    </form>
+    {% if decoder_config.host %}
+    <form method="post" action="{% url 'decoder_connect' %}">{% csrf_token %}
+      <input type="hidden" name="host" value="">
+      <button class="btn small" type="submit" title="Use the address given to start.sh again">Back to the default address</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+<div class="panel sim-panel">
+  <h2>Simulator <span class="muted">· for developing without the decoder</span></h2>
+  <form method="post" action="{% url 'simulation_control' %}" class="sim-form">{% csrf_token %}
+    {% for field in simulation_form %}
+      <label>{{ field.label }} {{ field }}</label>
+    {% endfor %}
+    {% if simulation %}
+      <button class="btn" type="submit" name="action" value="start">↻ Apply</button>
+      <button class="btn stop" type="submit" name="action" value="stop">■ Stop simulator</button>
+    {% else %}
+      <button class="btn go" type="submit" name="action" value="start">▶ Start simulator</button>
+    {% endif %}
+  </form>
+  {% if bots %}
+  <div id="bots">
+    <h3>Simulated drivers</h3>
+    <p class="muted">Stop a driver to test a car that breaks down: it stays where it is on the track and stops crossing the line
+      until you let it drive on (it then crosses again within a lap).</p>
+    <div class="bots">
+      {% for bot in bots %}
+      <form method="post" action="{% url 'simulation_bot' %}" class="bot{% if bot.stopped %} stopped{% endif %}">{% csrf_token %}
+        <input type="hidden" name="transponder" value="{{ bot.transponder }}">
+        <span class="bot-name">{{ bot.name }}{% if bot.real %} <span class="pill">real</span>{% endif %}</span>
+        {% if bot.stopped %}<button class="btn small go" type="submit" name="action" value="resume">▶ Drive on</button>
+        {% else %}<button class="btn small" type="submit" name="action" value="stop">■ Stop</button>{% endif %}
+      </form>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  <p class="muted">With <b>Include real drivers</b> ticked, the real competitors drive in the simulation too and are picked first
+    (8 drivers with 3 real competitors: those 3 and 5 simulated ones).</p>
+  <p class="muted">While it runs, the simulated drivers replace the real decoder for every page (transponders 1001111, 1002222 …).
+    They are added as competitors with made-up Danish names (Mads Kjærgaard, Freja Holm …, marked SIM) so you can put them in races and race days
+    (a new race ticks them automatically while the simulator runs). Their passings are stored marked as simulated.</p>
+  <form method="post" action="{% url 'simulation_cleanup' %}" class="sim-form"
+        onsubmit="return confirm('Delete every simulated passing and the simulated drivers? Real passings and competitors are kept.')">{% csrf_token %}
+    <span><strong id="sim-count">–</strong> simulated passings stored</span>
+    <button class="btn small" type="submit">🗑 Delete simulated data</button>
+  </form>
+</div>
+<div class="panel">
+  <h2>Latest passings</h2>
+  <table id="recent">
+    <thead><tr><th>Time</th><th class="num">#</th><th>Transponder</th><th>Competitor</th><th class="num">Lap time</th><th class="num">Strength</th><th class="num">Hits</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+{% endblock %}
+{% block head %}
+<style>
+  .sim-form { display:flex; flex-wrap:wrap; gap:.6rem 1.2rem; align-items:center; }
+  .sim-form label { color:var(--muted); display:flex; gap:.4rem; align-items:center; }
+  .sim-form input { width:6rem; padding:.4rem; border-radius:6px; border:1px solid var(--line); background:var(--input); color:var(--fg); font:inherit; }
+  .sim-form input[type=checkbox] { width:auto; padding:0; }
+  #bots h3 { margin:1.2rem 0 .3rem; }
+  .bots { display:grid; grid-template-columns:repeat(auto-fill, minmax(15rem, 1fr)); gap:.5rem; }
+  .bot { display:flex; align-items:center; justify-content:space-between; gap:.6rem; padding:.4rem .6rem; border:1px solid var(--line);
+         border-radius:8px; background:var(--panel-hi); }
+  .bot.stopped { border-color:var(--warn); }
+  .bot.stopped .bot-name::after { content:" · stopped"; color:var(--warn); font-weight:700; }
+  .finder-row { display:flex; flex-wrap:wrap; gap:.6rem 1.2rem; align-items:center; margin:.6rem 0; }
+  .finder-row label { color:var(--muted); display:flex; gap:.5rem; align-items:center; }
+  .finder-row input { width:11rem; padding:.4rem; border-radius:6px; border:1px solid var(--line); background:var(--input); color:var(--fg); font:inherit; }
+  #search-result { margin:.6rem 0; }
+  #search-result pre { white-space:pre-wrap; font-size:.85rem; color:var(--muted); }
+</style>
+{% endblock %}
+{% block scripts %}
+<script>
+  const competitorNew = "{% url 'competitor_new' %}";
+  const CSRF = "{{ csrf_token }}", CONNECT_URL = "{% url 'decoder_connect' %}";
+  document.getElementById("search").addEventListener("click", async e => {
+    const button = e.currentTarget, out = document.getElementById("search-result");
+    button.disabled = true;
+    button.textContent = "Searching…";
+    out.hidden = false;
+    out.innerHTML = '<p class="muted">Searching the cable network for decoders…</p>';
+    try {
+      const response = await fetch("{% url 'decoder_search' %}", {method: "POST", headers: {"X-CSRFToken": CSRF}});
+      const result = await response.json();
+      const log = result.log.length ? `<details><summary class="muted">Search details</summary><pre>${esc(result.log.join("\n"))}</pre></details>` : "";
+      out.innerHTML = result.found.length
+        ? `<table><thead><tr><th>Address</th><th>Device</th><th>Decoder id</th><th></th></tr></thead><tbody>${
+            result.found.map(f => `<tr><td><strong>${esc(f.host)}</strong></td><td>${esc(f.name)}</td><td>${esc(f.decoder_id)}</td><td class="num">${
+              f.current ? '<span class="pill ok">in use</span>'
+                : `<form method="post" action="${CONNECT_URL}" class="inline"><input type="hidden" name="csrfmiddlewaretoken" value="${CSRF}">
+                   <input type="hidden" name="host" value="${esc(f.host)}"><input type="hidden" name="source" value="search">
+                   <button class="btn small primary" type="submit">Connect</button></form>`}</td></tr>`).join("")}</tbody></table>${log}`
+        : `<p><span class="pill bad">No decoder found</span> Check that the network cable is plugged in and the decoder is on.
+             The decoder shows its address in its menu (network / Active IP address): type it below.</p>${log}`;
+    } catch (err) {
+      out.innerHTML = `<p><span class="pill bad">Search failed</span> <span class="muted">${esc(err)}</span></p>`;
+    }
+    button.disabled = false;
+    button.textContent = "🔍 Search again";
+  });
+
+  poll("{% url 'dashboard_live' %}", data => {
+    const d = data.decoder, st = d.status || {};
+    document.getElementById("sim-count").textContent = data.simulation.passings;
+    document.getElementById("address").textContent = d.host || "–";
+    document.getElementById("address-how").textContent = data.address.how ? `(${data.address.how})` : "";
+    const conn = d.online ? '<span class="pill ok">online</span>'
+               : d.connected ? '<span class="pill warn">connected, silent</span>' : '<span class="pill bad">offline</span>';
+    const rows = [
+      ["Connection", conn + (d.message ? ` <span class="muted">${esc(d.message)}</span>` : "")],
+      ["Decoder", esc(d.description || "–") + (d.host ? ` <span class="muted">${esc(d.host)}</span>` : "")],
+      ["Clock", d.clock_ready ? '<span class="pill ok">synced</span>' : '<span class="pill bad">not synced</span>'],
+      ["Loop noise", esc(st.noise ?? "–")],
+      ["Temperature", st.temperature !== undefined ? esc(st.temperature) + " °C" : "–"],
+      ["Input voltage", st.input_voltage !== undefined ? esc(st.input_voltage) + " V" : "–"],
+    ];
+    if (!d.connected && !d.last_message_at) rows.push(["", '<span class="muted">Start the collector: <code>python manage.py collect</code></span>']);
+    if (data.simulation.running && !d.online) rows.push(["", '<span class="pill warn">Simulator on</span> <span class="muted">waiting for the collector: is <code>./start.sh</code> running?</span>']);
+    document.querySelector("#decoder tbody").innerHTML = rows.map(([k, v]) => `<tr><td class="muted">${k}</td><td>${v}</td></tr>`).join("");
+
+    document.querySelector("#unknown tbody").innerHTML = data.unknown.length
+      ? data.unknown.map(u => `<tr><td><strong>${esc(u.transponder)}</strong></td><td class="num">${u.count}</td><td>${esc(u.last)}</td>
+          <td><a class="btn small primary" href="${esc(u.assign_url)}">Assign name</a></td></tr>`).join("")
+      : '<tr><td colspan="4" class="muted">None</td></tr>';
+
+    document.querySelector("#recent tbody").innerHTML = data.recent.length
+      ? data.recent.map(p => `<tr><td>${esc(p.time)}</td><td class="num">${esc(p.passing_number)}</td>
+          <td>${esc(p.transponder)}${p.simulated ? ' <span class="pill sim">SIM</span>' : ""}</td>
+          <td>${p.name ? esc(p.name) : `<a href="${competitorNew}?transponder=${encodeURIComponent(p.transponder)}">assign…</a>`}</td>
+          <td class="num"><strong>${fmtTime(p.lap_ms)}</strong></td>
+          <td class="num">${esc(p.strength ?? "")}</td><td class="num">${esc(p.hits ?? "")}</td></tr>`).join("")
+      : '<tr><td colspan="7" class="muted">No passings yet</td></tr>';
+  });
+</script>
+{% endblock %}

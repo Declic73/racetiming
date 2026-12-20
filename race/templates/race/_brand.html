@@ -1,0 +1,1 @@
+{% if b %}{% if b.logo %}<img class="brand-logo" src="{{ b.logo }}" alt="{{ b.name }}" title="{{ b.name }}">{% else %}<span class="brand-badge" style="--brand-bg:{{ b.bg }};--brand-fg:{{ b.fg }}" title="{{ b.name }}">{{ b.short }}</span>{% endif %}{% endif %}

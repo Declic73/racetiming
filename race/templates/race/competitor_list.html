@@ -1,0 +1,85 @@
+{% extends "race/base.html" %}
+{% block head %}
+<style>
+  .comp-tools { display:flex; flex-wrap:wrap; align-items:center; gap:.8rem; margin-bottom:1rem; }
+  .comp-tools input[type=search] { flex:1; min-width:16rem; max-width:32rem; }
+  .comp-panel h2 { display:flex; align-items:center; gap:.6rem; }
+  .comp-panel h2 .count { color:var(--muted); font-weight:600; font-size:.9em; }
+  details.comp-panel > summary { cursor:pointer; list-style:none; }
+  details.comp-panel > summary::-webkit-details-marker { display:none; }
+  details.comp-panel > summary h2 { margin-bottom:0; }
+  details.comp-panel[open] > summary h2 { margin-bottom:.6rem; }
+  .comp-panel .fold { display:inline-block; color:var(--muted); transition:transform .15s; }
+  details.comp-panel[open] .fold { transform:rotate(90deg); }
+  .comp-panel tr[hidden] { display:none; }
+  .comp-panel .sim-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.8rem; margin:.2rem 0 .8rem; }
+</style>
+{% endblock %}
+{% block content %}
+<h1>Competitors <a class="btn primary small" href="{% url 'competitor_new' %}">+ Add</a></h1>
+<div class="comp-tools">
+  <input type="search" id="comp-search" placeholder="Search by name or transponder" aria-label="Search by name or transponder"
+         value="{{ request.GET.q }}" autofocus>
+  <span class="muted" id="comp-found"></span>
+</div>
+
+{% for group in groups %}
+{% if group.simulated %}<details class="panel comp-panel" id="simulated"{% if not real_count %} open{% endif %}><summary>{% else %}<div class="panel comp-panel">{% endif %}
+  <h2>{{ group.title }} <span class="count" data-count>{{ group.rows|length }}</span>{% if group.simulated %} <span class="fold" aria-hidden="true">▸</span>{% endif %}</h2>
+{% if group.simulated %}</summary>
+  <div class="sim-actions">
+    <span class="muted">Created by the simulator (Decoder page), named after top off-road drivers. They only drive while it runs.</span>
+    {% if group.rows %}
+    <form method="post" action="{% url 'simulation_cleanup' %}"
+          onsubmit="return confirm('Delete every simulated passing and the simulated drivers? Real passings and competitors are kept.')">{% csrf_token %}
+      <button class="btn small" type="submit">🗑 Delete all simulated drivers</button>
+    </form>
+    {% endif %}
+  </div>
+{% endif %}
+  <table>
+    <thead><tr><th>Name</th><th>Race number</th><th>Transponder</th><th>Country</th><th>Car brand</th><th></th></tr></thead>
+    <tbody>
+    {% for c in group.rows %}
+      <tr data-search="{{ c.name|lower }} {{ c.transponder|lower }}">
+        <td><strong>{{ c.name }}</strong></td><td>{{ c.number }}</td><td>{{ c.transponder }}</td>
+        <td>{% with f=c.country_info %}{% if f %}<img class="country-flag" src="{{ f.flag }}" alt="{{ f.code|upper }}"> {{ f.name }}{% endif %}{% endwith %}</td>
+        <td style="font-size:1.4rem">{% include "race/_brand.html" with b=c.brand_info %}<span style="font-size:.95rem">{{ c.get_brand_display }}</span></td>
+        <td class="num"><a class="btn small" href="{% url 'competitor_edit' c.pk %}">Edit</a>
+          <a class="btn small" href="{% url 'competitor_delete' c.pk %}">Delete</a></td>
+      </tr>
+    {% endfor %}
+      <tr class="no-match" hidden><td colspan="6" class="muted">No match.</td></tr>
+    {% if not group.rows %}
+      <tr><td colspan="6" class="muted">{% if group.simulated %}None: start the simulator on the <a href="{% url 'dashboard' %}">Decoder page</a> to get some.
+        {% else %}No competitors yet. Pass a transponder over the loop and assign it from the <a href="{% url 'dashboard' %}">Decoder page</a>, or add one here.{% endif %}</td></tr>
+    {% endif %}
+    </tbody>
+  </table>
+{% if group.simulated %}</details>{% else %}</div>{% endif %}
+{% endfor %}
+{% endblock %}
+{% block scripts %}
+<script>
+  // Search as you type: rows whose name or transponder contains the text (?q= fills it in). The simulated list opens
+  // when it has matches.
+  const search = document.getElementById("comp-search"), found = document.getElementById("comp-found");
+  function filter() {
+    const q = search.value.trim().toLowerCase();
+    let shown = 0;
+    for (const panel of document.querySelectorAll(".comp-panel")) {
+      const rows = [...panel.querySelectorAll("tr[data-search]")];
+      let n = 0;
+      for (const row of rows) { row.hidden = q !== "" && !row.dataset.search.includes(q); n += !row.hidden; }
+      panel.querySelector("[data-count]").textContent = q ? `${n} of ${rows.length}` : rows.length;
+      panel.querySelector(".no-match").hidden = !(q && rows.length && !n);
+      if (q && n && panel.tagName === "DETAILS") panel.open = true;
+      shown += n;
+    }
+    found.textContent = q ? `${shown} found` : "";
+    history.replaceState(null, "", q ? `?q=${encodeURIComponent(search.value.trim())}` : location.pathname);
+  }
+  search.addEventListener("input", filter);
+  filter();
+</script>
+{% endblock %}

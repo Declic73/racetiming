@@ -1,0 +1,83 @@
+{% extends "race/base.html" %}
+{% block title %}{{ s.entrant.name }} – {{ race.name }}{% endblock %}
+{% block nav %}{% if not embed %}{{ block.super }}{% endif %}{% endblock %}
+{% block head %}
+{% if live %}<meta http-equiv="refresh" content="5">{% endif %}
+<style>
+  {% if embed %}main { padding:1rem 1.2rem !important; }{% endif %}
+  .driver-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:.4rem 1rem; margin-bottom:1rem; }
+  .driver-head h1 { margin:0; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:.8rem; margin-bottom:1rem; }
+  .stat { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:.6rem .9rem; }
+  .stat .k { color:var(--muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.06em; }
+  .stat .v { font-size:1.5rem; font-weight:800; font-variant-numeric:tabular-nums; }
+  .chart { width:100%; height:auto; display:block; }
+  .chart .grid line { stroke:var(--line); }
+  .chart .grid text, .chart .axis text { fill:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+  .chart .curve { fill:none; stroke:var(--accent); stroke-width:2.5; stroke-linejoin:round; }
+  .chart .avg { stroke:var(--muted); stroke-dasharray:6 5; }
+  .chart .dot { fill:var(--panel); stroke:var(--accent); stroke-width:2; }
+  .chart .dot.counted { fill:var(--accent); }
+  .chart .dot.best { fill:var(--sb); stroke:var(--sb); }
+  .chart .dot.clipped { fill:var(--warn); stroke:var(--warn); }
+  .legend { color:var(--muted); font-size:.85rem; display:flex; flex-wrap:wrap; gap:.4rem 1.2rem; margin-top:.4rem; }
+  .legend i { display:inline-block; width:.7rem; height:.7rem; border-radius:50%; margin-right:.35rem; vertical-align:-1px; }
+  .laps-list td.best { color:var(--sb); font-weight:800; }
+  .laps-list { max-width:520px; }
+  @media print { .no-print { display:none !important; } .panel { box-shadow:none !important; break-inside:avoid; } }
+</style>
+{% endblock %}
+{% block content %}
+<div class="driver-head">
+  <h1>{% if s.entrant.number %}#{{ s.entrant.number }} {% endif %}{{ s.entrant.name }}</h1>
+  <span class="muted">{{ race.name }}{% if s.position and s.laps %} · position {{ s.position }}{% endif %}{% if live %} · live, updates every 5 s{% endif %}</span>
+  {% if not embed %}<a class="btn small no-print" href="{% url 'race_detail' race.pk %}">← Race</a>{% endif %}
+</div>
+<div class="stats">
+  <div class="stat"><div class="k">Laps</div><div class="v">{{ s.laps|length }}</div></div>
+  <div class="stat"><div class="k">Best lap{% if best_lap %} (lap {{ best_lap }}){% endif %}</div><div class="v">{{ best }}</div></div>
+  <div class="stat"><div class="k">Average</div><div class="v">{{ average }}</div></div>
+  <div class="stat"><div class="k" title="Standard deviation of the lap times: lower is more consistent">Consistency ±</div><div class="v">{{ spread }}</div></div>
+  {% if quali %}<div class="stat"><div class="k">Best {{ race.quali_laps }}{% if race.quali_consecutive %} consec.{% endif %}</div><div class="v">{{ quali }}</div></div>{% endif %}
+</div>
+
+<div class="panel">
+  <h2>Lap times</h2>
+  {% if chart %}
+  <svg class="chart" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Lap time per lap">
+    <g class="grid">
+      {% for t in chart.y_ticks %}<line x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text x="{{ chart.left|add:'-8' }}" y="{{ t.y }}" text-anchor="end" dominant-baseline="middle">{{ t.text }}</text>{% endfor %}
+    </g>
+    <g class="axis">
+      {% for t in chart.x_ticks %}<text x="{{ t.x }}" y="{{ chart.bottom|add:'20' }}" text-anchor="middle">{{ t.text }}</text>{% endfor %}
+    </g>
+    <line class="avg" x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ chart.average_y }}" y2="{{ chart.average_y }}"/>
+    <polyline class="curve" points="{{ chart.points }}"/>
+    {% for d in chart.dots %}<circle class="dot{% if d.counted %} counted{% endif %}{% if d.best %} best{% endif %}{% if d.clipped %} clipped{% endif %}" cx="{{ d.x }}" cy="{{ d.y }}" r="{% if d.best %}6{% else %}4.5{% endif %}"><title>Lap {{ d.lap }}: {{ d.text }}</title></circle>{% endfor %}
+  </svg>
+  <div class="legend">
+    <span><i style="background:var(--sb)"></i>best lap</span>
+    <span>- - - average {{ chart.average }}</span>
+    {% if race.mode == "quali" %}<span><i style="background:var(--accent)"></i>counted for qualifying</span>{% endif %}
+    <span><i style="background:var(--warn)"></i>very slow lap (pit stop), drawn at the top</span>
+    <span>horizontal: lap number · vertical: lap time (s)</span>
+  </div>
+  {% else %}
+  <p class="muted">No laps yet.</p>
+  {% endif %}
+</div>
+
+{% if rows %}
+<div class="panel">
+  <table class="laps-list">
+    <thead><tr><th>Lap</th><th class="num">Time</th><th class="num">To best</th><th></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr><td>{{ r.lap }}</td><td class="num{% if r.best %} best{% endif %}">{{ r.time }}</td><td class="num muted">{{ r.delta }}</td>
+        <td>{% if r.best %}<span class="pill">best</span>{% endif %}{% if r.counted %} <span class="pill ok">counted</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

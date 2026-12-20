@@ -1,0 +1,11 @@
+{% extends "race/base.html" %}
+{% block content %}
+<h1>Delete {{ object.name }}?</h1>
+<div class="panel">
+  <p>Transponder {{ object.transponder }} becomes unassigned. Its passings are kept.</p>
+  <form method="post">{% csrf_token %}
+    <button class="btn stop" type="submit">Delete</button>
+    <a class="btn" href="{% url 'competitor_list' %}">Cancel</a>
+  </form>
+</div>
+{% endblock %}

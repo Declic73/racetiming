@@ -1,0 +1,281 @@
+<style>
+  /* Race-day monitor themes (Event.theme, chosen when planning the day): something falling or floating over the
+     screen, a garland draped over the header, and now and then something crossing. Light enough to read the board
+     through; on the high-contrast schemes with solid edges (black on the white one, so white snow and ice show);
+     off with reduced motion. */
+  .season-layer { position:fixed; inset:0; z-index:30; pointer-events:none; overflow:hidden; }
+  .season-layer > * { position:absolute; top:0; left:0; will-change:transform; }
+  .season-garland { position:relative; height:0; z-index:3; pointer-events:none; }
+  .season-garland svg { position:absolute; left:0; top:-1vw; overflow:visible; filter:drop-shadow(0 .08vw .12vw rgba(15,30,60,.45)); }
+  [data-theme="contrast-light"] :is(.season-layer > :not(.crosser), .season-garland svg) {
+    filter:drop-shadow(0 0 .07vw #000) drop-shadow(0 0 .07vw #000); }
+  [data-theme="contrast-light"] .season-layer .bubble { border:2px solid #000; }
+  [data-theme="contrast-dark"] .season-layer .bubble { border:2px solid #fff; }
+  @media (prefers-reduced-motion: reduce) { .season-layer, .season-garland { display:none; } }
+  .season-garland .swing { transform-box:fill-box; transform-origin:50% 0; animation:season-swing var(--d, 3s) ease-in-out infinite alternate; }
+  .season-garland .glass { animation:season-twinkle var(--d, 1.4s) ease-in-out infinite alternate; }
+  .season-garland .drip { animation:season-drip var(--d, 3s) ease-in infinite; }
+  @keyframes season-swing { from { transform:rotate(-7deg); } to { transform:rotate(7deg); } }
+  @keyframes season-twinkle { from { opacity:1; } to { opacity:.3; } }
+  @keyframes season-drip { 0%, 70% { transform:translateY(0); opacity:0; } 75% { opacity:1; } 100% { transform:translateY(1.4vw); opacity:0; } }
+
+  /* Falling and floating things. */
+  .season-layer .flake { color:#fff; filter:drop-shadow(0 0 .1vw rgba(20,40,70,.6)); }
+  /* White snow would vanish on the light scheme: there it is pale blue-grey with a darker edge. */
+  [data-theme="light"] .season-layer .flake { color:#d5e2f2; filter:drop-shadow(0 0 .08vw rgba(30,60,110,.85)); }
+  .season-layer .crystal, .season-layer .petal, .season-layer .leaf { filter:drop-shadow(0 .1vw .15vw rgba(0,0,0,.25)); }
+  .season-layer .crystal { filter:drop-shadow(0 0 .25vw rgba(125,211,252,.9)) drop-shadow(0 0 .08vw rgba(15,40,80,.6)); }
+  .season-layer .bubble { border-radius:50%; border:1px solid rgba(125,211,252,.55);
+                          background:radial-gradient(circle at 34% 30%, rgba(255,255,255,.95) 0 7%, transparent 9%),
+                                     radial-gradient(circle, transparent 56%, rgba(125,211,252,.28) 66%, rgba(244,114,182,.32) 74%, rgba(253,224,71,.3) 81%, transparent 86%); }
+  .season-layer svg { display:block; width:100%; height:100%; overflow:visible; }
+
+  /* Things crossing now and then. */
+  .season-layer .crosser { font-family:"Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif; line-height:1; white-space:nowrap;
+                           filter:drop-shadow(0 .3vw .4vw rgba(0,0,0,.35)); }
+  .season-layer .sleigh { display:flex; align-items:flex-end; gap:.2vw; font-size:3.4vw; }
+  .season-layer .sleigh .team { display:flex; gap:.1vw; }
+  .season-layer .sleigh .team span { display:inline-block; animation:season-gallop .36s ease-in-out infinite alternate; }
+  .season-layer .sleigh .team span:nth-child(2) { animation-delay:-.12s; }
+  .season-layer .sleigh .team span:nth-child(3) { animation-delay:-.24s; }
+  .season-layer .sleigh .reins { width:2.4vw; height:.15vw; margin-bottom:1.6vw; background:#7c2d12; border-radius:1vw; }
+  .season-layer .sleigh .sled { position:relative; font-size:4vw; }
+  .season-layer .sleigh .santa { position:absolute; left:.6vw; bottom:1.5vw; font-size:3.2vw; }
+  @keyframes season-gallop { from { transform:translateY(0) rotate(-4deg); } to { transform:translateY(-.5vw) rotate(4deg); } }
+  .season-layer .sparkle { color:#fde68a; font-size:1.2vw; text-shadow:0 0 .5vw #facc15; }
+  .season-layer .flutter { display:inline-block; font-size:2.8vw; animation:season-flap .16s ease-in-out infinite alternate; }
+  @keyframes season-flap { from { transform:scaleX(1); } to { transform:scaleX(.2); } }
+  .season-layer .ball { width:4.6vw; height:4.6vw; border-radius:50%; box-shadow:inset -.5vw -.6vw 1vw rgba(0,0,0,.25), 0 0 0 .12vw rgba(0,0,0,.15);
+                        background:radial-gradient(circle at 34% 28%, rgba(255,255,255,.85), transparent 30%),
+                                   conic-gradient(#ef4444 0 60deg, #fff 0 120deg, #2563eb 0 180deg, #fff 0 240deg, #facc15 0 300deg, #fff 0); }
+  .season-layer .shadow { width:4.4vw; height:.9vw; border-radius:50%; background:radial-gradient(ellipse, rgba(0,0,0,.35), transparent 70%); }
+  .season-layer .walker { font-size:3.6vw; }
+  .season-layer .slider { font-size:3.8vw; }
+  .season-layer .ice-trail { height:.35vw; border-radius:1vw; background:linear-gradient(90deg, transparent, rgba(186,230,253,.85)); }
+</style>
+<script>
+  // Season.set(name): the monitor's race-day theme ("" none, or a key of THEMES below); Season.confetti(): the
+  // theme's podium confetti colours (null: the usual ones). Everything is rebuilt when the window size changes.
+  const Season = (() => {
+    const layer = Object.assign(document.createElement("div"), {className: "season-layer"});
+    layer.setAttribute("aria-hidden", "true");
+    document.body.append(layer);
+    const garland = Object.assign(document.createElement("div"), {className: "season-garland"});
+    garland.setAttribute("aria-hidden", "true");
+    document.querySelector("main").prepend(garland);
+    const rnd = (a, b) => a + Math.random() * (b - a), pick = list => list[Math.floor(Math.random() * list.length)];
+    const vw = () => innerWidth / 100, vh = () => innerHeight / 100;
+    let current = "", crossTimer = null, sparkTimer = null;
+    const animations = new Set();  // running ones, cancelled when the theme changes; a crossing's leave when done
+    const track = a => { animations.add(a); a.finished.then(() => animations.delete(a), () => animations.delete(a)); return a; };
+
+    // ---- Shapes (SVG, drawn in a 20 x 20 box unless said otherwise) ----
+    const crystalSvg = colour => `<svg viewBox="-10 -10 20 20"><g stroke="${colour}" stroke-width="1.1" stroke-linecap="round" fill="none">
+        ${[0, 60, 120].map(a => `<g transform="rotate(${a})"><path d="M0 -9V9"/><path d="M-2.6 -6.2L0 -4.2L2.6 -6.2M-2.6 6.2L0 4.2L2.6 6.2"/></g>`).join("")}
+      </g><circle r="1.3" fill="${colour}"/></svg>`;
+    // Snowflakes (Christmas): six feathery arms, white and soft; three kinds, so no two look alike at a glance.
+    const SNOW_ARMS = [
+      "M0 0V-9M0 -3.2L-2.6 -5.3M0 -3.2L2.6 -5.3M0 -5.9L-2 -7.7M0 -5.9L2 -7.7",  // fern: two pairs of branches
+      "M0 -2.2V-8.8M0 -4.6L-2 -6.3M0 -4.6L2 -6.3M-1.9 -1.1L0 -2.2L1.9 -1.1",      // plate: a hexagon heart, one pair
+      "M0 0V-7M0 -7L-1.8 -9.2M0 -7L1.8 -9.2M0 -3.4L-1.6 -4.8M0 -3.4L1.6 -4.8",   // star: forked tips
+    ];
+    const snowflakeSvg = arm => `<svg viewBox="-10 -10 20 20"><g stroke="currentColor" stroke-width="1.35" stroke-linecap="round"
+        stroke-linejoin="round" fill="none">${[0, 60, 120, 180, 240, 300].map(a => `<path transform="rotate(${a})" d="${arm}"/>`).join("")}</g>
+      <circle r="1.1" fill="currentColor"/></svg>`;
+    const petalSvg = colour => `<svg viewBox="0 0 20 20"><path d="M10 19C3 13 3 6 7 2L10 5L13 2C17 6 17 13 10 19Z" fill="${colour}"/>
+      <path d="M10 18C7 14 7 9 10 6" stroke="rgba(255,255,255,.7)" stroke-width=".8" fill="none"/></svg>`;
+    const leafSvg = colour => `<svg viewBox="0 0 20 24"><path d="M10 0C16 5 19 11 10 21C1 11 4 5 10 0Z" fill="${colour}"/>
+      <path d="M10 2V24M10 8L14 5M10 8L6 5M10 13L15 9M10 13L5 9" stroke="rgba(60,25,5,.45)" stroke-width=".8" fill="none"/></svg>`;
+
+    // ---- The themes ----
+    // fall: what drifts over the screen; garland: the string over the header and what hangs on it; cross: what
+    // passes now and then; confetti: the podium colours.
+    const THEMES = {
+      christmas: {
+        fall: () => drift(34, () => ({cls: "flake", html: snowflakeSvg(pick(SNOW_ARMS)), size: rnd(.7, 1.9), speed: rnd(10, 20),
+                                      sway: rnd(1, 3), spin: rnd(-160, 160)})),
+        garland: {string: "#1c2a1c", spacing: 2.6, sag: .75, item: (c, i) => bulb(["#ff3b3b", "#22c55e", "#facc15", "#3b82f6", "#f472b6"][i % 5])},
+        cross: sleigh, confetti: ["#e11d48", "#16a34a", "#facc15", "#ffffff", "#b91c1c"],
+      },
+      winter: {
+        fall: () => drift(22, () => ({cls: "crystal", html: crystalSvg(pick(["#ffffff", "#e0f2fe", "#bae6fd"])), size: rnd(.9, 2.1),
+                                      speed: rnd(14, 26), sway: rnd(.5, 1.6), spin: rnd(-200, 200)})),
+        garland: {string: "#f0f9ff", width: .4, spacing: 1.1, sag: .3, item: () => icicle()},
+        cross: penguin, confetti: ["#ffffff", "#bae6fd", "#7dd3fc", "#38bdf8", "#cbd5e1"],
+      },
+      spring: {
+        fall: () => drift(24, () => ({cls: "petal", html: petalSvg(pick(["#fbcfe8", "#f9a8d4", "#fce7f3", "#f472b6"])), size: rnd(1.1, 1.9),
+                                      speed: rnd(11, 18), sway: rnd(2, 4), wind: rnd(8, 22), spin: rnd(-540, 540), tumble: true})),
+        garland: {string: "#4d7c0f", spacing: 3.4, sag: .7, item: (c, i) => flower(["#f9a8d4", "#ffffff", "#c4b5fd", "#fde68a"][i % 4])},
+        cross: butterflies, confetti: ["#f9a8d4", "#fbcfe8", "#a7f3d0", "#fde68a", "#c4b5fd"],
+      },
+      summer: {
+        fall: () => drift(14, () => ({cls: "bubble", size: rnd(1.2, 4), speed: rnd(14, 24), sway: rnd(1, 3), up: true})),
+        garland: {string: "#e7d7b5", spacing: 3.6, sag: .8, item: (c, i) => pennant(["#ef4444", "#facc15", "#06b6d4", "#22c55e", "#f97316", "#ec4899"][i % 6])},
+        cross: beachBall, confetti: ["#f97316", "#facc15", "#06b6d4", "#ec4899", "#22c55e"],
+      },
+      fall: {
+        fall: () => drift(18, () => ({cls: "leaf", html: leafSvg(pick(["#b45309", "#dc2626", "#f59e0b", "#ea580c", "#92400e", "#ca8a04"])),
+                                      size: rnd(1.6, 2.6), speed: rnd(12, 20), sway: rnd(3, 6), wind: rnd(-6, 10), spin: rnd(-720, 720), tumble: true})),
+        garland: {string: "#6b4423", spacing: 2.8, sag: .8, item: (c, i) => hangingLeaf(["#dc2626", "#f59e0b", "#b45309", "#ea580c"][i % 4])},
+        cross: hedgehog, confetti: ["#b45309", "#dc2626", "#f59e0b", "#78350f", "#ea580c"],
+      },
+    };
+
+    // ---- Falling and floating ----
+    // count things, each from spec(): its class, optional SVG, size (vw), speed (s for the whole height), sway (vw),
+    // wind (vw drift over the fall), spin (deg), tumble (turns in 3D), up (floats up instead of falling).
+    function drift(count, spec) {
+      for (let i = 0; i < count; i++) {
+        const s = spec(), el = Object.assign(document.createElement("div"), {className: s.cls, innerHTML: s.html ?? ""});
+        const size = s.size * vw(), x0 = rnd(-5, 100) * vw(), wind = (s.wind ?? 0) * vw(), sway = s.sway * vw();
+        Object.assign(el.style, {width: `${size}px`, height: `${size}px`, opacity: s.cls === "bubble" ? 1 : rnd(.65, 1)});
+        layer.append(el);
+        const [from, to] = s.up ? [innerHeight + size, -size * 2] : [-size * 2, innerHeight + size];
+        const phase = rnd(0, Math.PI * 2), waves = rnd(1.5, 3), steps = 12, frames = [];
+        for (let k = 0; k <= steps; k++) {
+          const t = k / steps, x = x0 + wind * t + Math.sin(phase + t * waves * Math.PI * 2) * sway, y = from + (to - from) * t;
+          const turn = (s.spin ?? 0) * t, tumble = s.tumble ? ` rotateX(${Math.sin(phase + t * 9) * 60}deg) rotateY(${Math.cos(phase + t * 7) * 50}deg)` : "";
+          frames.push({transform: `translate(${x}px, ${y}px) rotate(${turn}deg)${tumble}`});
+        }
+        const duration = s.speed * 1000;
+        animations.add(el.animate(frames, {duration, iterations: Infinity, delay: -rnd(0, duration), easing: "linear"}));
+      }
+    }
+
+    // ---- Garland draped over the header: a sagging string, things hanging on it every `spacing` vw ----
+    // Items are drawn 10 units = 1 vw, hanging from (0, 0).
+    const bulb = c => `<rect x="-1.5" y="-.6" width="3" height="2.4" rx=".5" fill="#2b2b2b"/>
+      <g class="glass" style="--d:${rnd(.9, 2.2).toFixed(2)}s; animation-delay:-${rnd(0, 2).toFixed(2)}s">
+        <circle cx="0" cy="6" r="6" fill="${c}" opacity=".28"/><ellipse cx="0" cy="5.8" rx="2.5" ry="4" fill="${c}"/>
+        <ellipse cx="-.8" cy="4.6" rx=".7" ry="1.4" fill="#fff" opacity=".65"/></g>`;
+    const icicle = () => {
+      const len = Math.random() < .3 ? rnd(3, 6) : rnd(7, 16), w = rnd(1.4, 2.6);
+      return `<path d="M${-w} -.5Q0 ${len * .4} 0 ${len}Q0 ${len * .4} ${w} -.5Z" fill="url(#season-ice)" stroke="rgba(56,189,248,.55)" stroke-width=".35"/>
+        <circle class="drip" cx="0" cy="${len + .6}" r=".7" fill="#e0f2fe" style="--d:${rnd(2.5, 6).toFixed(2)}s; animation-delay:-${rnd(0, 6).toFixed(2)}s"/>`;
+    };
+    const flower = c => `<g class="swing" style="--d:${rnd(2.2, 3.6).toFixed(2)}s"><path d="M0 0V3" stroke="#4d7c0f" stroke-width=".6"/>
+      <g transform="translate(0 7)">${[0, 72, 144, 216, 288].map(a => `<ellipse cx="0" cy="-2.4" rx="1.9" ry="2.7" fill="${c}" stroke="rgba(0,0,0,.12)" stroke-width=".2" transform="rotate(${a})"/>`).join("")}
+      <circle r="1.5" fill="#facc15"/></g></g>`;
+    const pennant = c => `<g class="swing" style="--d:${rnd(2.4, 3.8).toFixed(2)}s"><path d="M-6 0H6L0 10Z" fill="${c}"/>
+      <path d="M-6 0H6L5.3 1.2H-5.3Z" fill="rgba(255,255,255,.35)"/></g>`;
+    const hangingLeaf = c => `<g class="swing" style="--d:${rnd(2.2, 3.6).toFixed(2)}s"><g transform="translate(-7 0) scale(.7)">${leafSvg(c).replace(/^<svg[^>]*>|<\/svg>$/g, "")}</g></g>`;
+    function drawGarland(g) {
+      const width = garland.clientWidth, unit = vw();
+      if (!width) return;
+      const y0 = .25 * unit, segments = Math.max(1, Math.round(width / (12 * unit))), seg = width / segments, sag = g.sag * unit;
+      let path = `M0 ${y0}`, items = "", n = 0;
+      for (let i = 0; i < segments; i++) {
+        const x = i * seg;
+        path += ` Q${x + seg / 2} ${y0 + sag * 2} ${x + seg} ${y0}`;
+        const per = Math.max(1, Math.round(seg / (g.spacing * unit)));
+        for (let j = 0; j < per; j++) {
+          const t = (j + .5) / per, ix = x + seg * t, iy = y0 + 4 * sag * t * (1 - t);
+          items += `<g transform="translate(${ix.toFixed(1)} ${iy.toFixed(1)}) scale(${(unit / 10).toFixed(3)})">${g.item(current, n++)}</g>`;
+        }
+      }
+      garland.innerHTML = `<svg width="${width}" height="${3 * unit}"><defs><linearGradient id="season-ice" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#f0f9ff" stop-opacity=".95"/><stop offset="1" stop-color="#7dd3fc" stop-opacity=".85"/></linearGradient></defs>
+        ${items}<path d="${path}" fill="none" stroke="${g.string}" stroke-width="${Math.max(1.5, (g.width ?? .14) * unit)}" stroke-linecap="round"/></svg>`;
+    }
+
+    // ---- Crossing now and then ----
+    // fly: el moves along at(t) -> [x, y, extra transform] (pixels), then goes away.
+    function fly(el, ms, at, steps = 40) {
+      layer.append(el);
+      const frames = [];
+      for (let k = 0; k <= steps; k++) {
+        const [x, y, extra = ""] = at(k / steps, el);
+        frames.push({transform: `translate(${x}px, ${y}px) ${extra}`});
+      }
+      const a = track(el.animate(frames, {duration: ms, easing: "linear", fill: "both"}));
+      a.finished.then(() => el.remove(), () => el.remove());
+      return a;
+    }
+    const make = html => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
+    const footTop = () => document.querySelector(".mon-foot")?.getBoundingClientRect().top ?? innerHeight;
+    // Santa's sleigh flies across the top, right to left, leaving sparkles.
+    function sleigh() {
+      const el = make(`<div class="crosser sleigh"><span class="team"><span>🦌</span><span>🦌</span><span>🦌</span></span><span class="reins"></span>
+        <span class="sled">🛷<span class="santa">🎅</span></span></div>`);
+      layer.append(el);
+      const w = el.offsetWidth, y0 = rnd(8, 16) * vh();
+      const a = fly(el, 11000, t => [innerWidth + 20 - t * (innerWidth + w + 40), y0 + Math.sin(t * Math.PI * 3) * 2.2 * vh()]);
+      clearInterval(sparkTimer);
+      sparkTimer = setInterval(() => {
+        if (!el.isConnected) { clearInterval(sparkTimer); return; }
+        const box = el.getBoundingClientRect(), s = make(`<div class="crosser sparkle">${pick(["✦", "✧", "⋆", "✦"])}</div>`);
+        const x = box.right - rnd(0, 2) * vw(), y = box.bottom - rnd(1, 3) * vw();
+        fly(s, 1400, t => [x + t * 2 * vw(), y + t * 4 * vh(), `scale(${1 - t * .8})`], 8).effect.updateTiming({easing: "ease-out"});
+        track(s.animate([{opacity: 1}, {opacity: 0}], {duration: 1400}));
+      }, 110);
+      return a;
+    }
+    // A penguin slides across on its belly along the bottom, left to right, with a trail of ice.
+    function penguin() {
+      const el = make(`<div class="crosser slider">🐧</div>`), floor = footTop() - 4.2 * vw();
+      const trail = make(`<div class="ice-trail"></div>`);
+      trail.style.width = `${14 * vw()}px`;
+      fly(trail, 9000, t => [-20 * vw() + t * (innerWidth + 24 * vw()) - 12 * vw(), floor + 3.4 * vw()]);
+      return fly(el, 9000, t => [-6 * vw() + t * (innerWidth + 12 * vw()), floor + Math.sin(t * 40) * .15 * vw(), "rotate(-80deg) scaleX(-1)"]);
+    }
+    // Three butterflies flutter across, left to right, each on its own wavy path.
+    function butterflies() {
+      for (let i = 0; i < 3; i++) {
+        const el = make(`<div class="crosser"><span class="flutter" style="animation-delay:-${(i * .05).toFixed(2)}s">${i === 1 ? "🐝" : "🦋"}</span></div>`);
+        const y0 = rnd(25, 60) * vh(), amp = rnd(4, 9) * vh(), waves = rnd(2, 4), lag = i * 6 * vw();
+        fly(el, 14000 + i * 600, t => [-lag - 4 * vw() + t * (innerWidth + 10 * vw() + lag), y0 + Math.sin(t * Math.PI * 2 * waves) * amp,
+                                      `rotate(${Math.cos(t * Math.PI * 2 * waves) * 18}deg)`]);
+      }
+    }
+    // A beach ball bounces along the bottom, left to right, its shadow under it.
+    function beachBall() {
+      const ball = make(`<div class="crosser ball"></div>`), shadow = make(`<div class="crosser shadow"></div>`);
+      const size = 4.6 * vw(), floor = footTop() - size - .4 * vw(), height = 16 * vh(), bounces = 5, ms = 9000;
+      const x = t => -size + t * (innerWidth + size * 2);
+      fly(shadow, ms, t => [x(t) + .1 * vw(), floor + size - .4 * vw(), `scale(${.55 + .45 * (1 - Math.abs(Math.sin(t * Math.PI * bounces)))})`], 120);
+      return fly(ball, ms, t => [x(t), floor - Math.abs(Math.sin(t * Math.PI * bounces)) * height, `rotate(${t * 900}deg)`], 120);
+    }
+    // A hedgehog trots along the bottom, right to left, in a gust of leaves.
+    function hedgehog() {
+      const el = make(`<div class="crosser walker">🦔</div>`), floor = footTop() - 4 * vw();
+      for (let i = 0; i < 9; i++) {
+        const leaf = make(`<div class="leaf">${leafSvg(pick(["#b45309", "#dc2626", "#f59e0b", "#ea580c"]))}</div>`);
+        Object.assign(leaf.style, {width: `${1.6 * vw()}px`, height: `${1.6 * vw()}px`});
+        const y = floor + rnd(-6, 2) * vw(), start = innerWidth + rnd(0, 30) * vw(), spin = rnd(400, 900);
+        fly(leaf, 7000 + i * 300, t => [start - t * (innerWidth + 40 * vw()), y + Math.sin(t * 12 + i) * 1.5 * vw(), `rotate(${t * spin}deg)`]);
+      }
+      return fly(el, 16000, t => [innerWidth + 2 * vw() - t * (innerWidth + 10 * vw()), floor - Math.abs(Math.sin(t * 60)) * .5 * vw()]);
+    }
+    function scheduleCross(first) {
+      clearTimeout(crossTimer);
+      crossTimer = setTimeout(() => { if (current && !document.hidden) THEMES[current].cross(); scheduleCross(false); },
+                              first ? 8000 : rnd(40, 75) * 1000);
+    }
+
+    function clear() {
+      clearTimeout(crossTimer);
+      clearInterval(sparkTimer);
+      [...animations].forEach(a => a.cancel());
+      animations.clear();
+      layer.replaceChildren();
+      garland.replaceChildren();
+    }
+    function build() {
+      clear();
+      const theme = THEMES[current];
+      document.body.dataset.season = theme ? current : "";
+      if (!theme) return;
+      theme.fall();
+      drawGarland(theme.garland);
+      scheduleCross(true);
+    }
+    let resizeTimer = null;
+    addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => current && build(), 400); });
+    return {
+      set(name) { if ((name || "") === current) return; current = name || ""; build(); },
+      cross() { THEMES[current]?.cross(); },  // at once (for trying it out)
+      confetti: () => THEMES[current]?.confetti ?? null,
+    };
+  })();
+</script>

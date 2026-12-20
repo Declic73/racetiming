@@ -1,0 +1,184 @@
+<script>
+// Shared sound: Web Audio beeps + Web Speech voice. Browsers only allow sound after a click on the page.
+const Sound = (() => {
+  let unlocked = false, audio = null, keepAwake = null, wanted = () => false, hint = null;
+  // Clips made by `manage.py make_sounds` (start horn, finish bell, "one" … "ten"), silence trimmed so they start at once.
+  const CLIP_URL = "{% url 'sound_file' 'NAME' %}";
+  const CLIPS = ["start-horn", "finish-bell", ...Array.from({length: 7}, (_, i) => `count-${i + 4}`)];  // 10 … 4 spoken
+  const clips = {};
+  let clipsLoading = null;
+
+  // The same sound can come from several tabs: a race page and its monitor screen, or two training tabs. For each
+  // scope (one race, training) and sound option (channel: "race", "countdown", "beep", …) one tab makes it. Tabs
+  // agree through localStorage (plain http, unlike Web Locks): the speaker refreshes its claim every second, a
+  // visible tab takes over from a hidden one (background tabs get slowed-down timers), and a closed tab or one that
+  // switches the option off gives up its turn at once. Another race, or an option another tab has off, never
+  // silences a tab. Sounds without a channel (feedback to a click) always play in the clicked tab.
+  const TAB = Math.random().toString(36).slice(2), CLAIM_STALE_MS = 2500;
+  let scope = location.pathname, opts = {};
+  localStorage.removeItem("soundSpeaker");  // the former one-per-browser claim
+  const claimKey = channel => `soundSpeaker:${scope}:${channel}`;
+  const readClaim = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+  function isSpeaker(channel) {
+    if (!channel) return unlocked;
+    if (!unlocked || !opts[channel]) return false;
+    const key = claimKey(channel), claim = readClaim(key), now = Date.now(), visible = document.visibilityState === "visible";
+    const mine = claim?.tab === TAB;
+    if (!mine && claim && now - claim.at <= CLAIM_STALE_MS && (claim.visible || !visible)) return false;
+    if (!mine || now - claim.at > 500 || claim.visible !== visible) {
+      localStorage.setItem(key, JSON.stringify({tab: TAB, at: now, visible}));
+    }
+    return true;
+  }
+  function release(channel) {
+    if (readClaim(claimKey(channel))?.tab === TAB) localStorage.removeItem(claimKey(channel));
+  }
+  const refreshClaims = () => { for (const [channel, on] of Object.entries(opts)) if (on) isSpeaker(channel); };
+  bg.setInterval(refreshClaims, 1000);
+  document.addEventListener("visibilitychange", refreshClaims);
+  addEventListener("pagehide", () => Object.keys(opts).forEach(release));
+
+  function unlock() {
+    unlocked = true;
+    if (hint) hint.style.display = "none";
+    audio ??= new AudioContext({latencyHint: "interactive"});
+    audio.resume();
+    syncKeepAwake();
+    loadClips();
+  }
+  function loadClips() {
+    clipsLoading ??= Promise.all(CLIPS.map(async name => {
+      const response = await fetch(CLIP_URL.replace("NAME", name));
+      clips[name] = await audio.decodeAudioData(await response.arrayBuffer());
+    })).catch(() => { clipsLoading = null; });  // try again on the next click
+    return clipsLoading;
+  }
+  // Audio-clock time at which a sound must start so that it is *heard* at `at` (performance.now() ms):
+  // the output timestamp includes the output latency, Bluetooth speakers included.
+  function contextTimeFor(at) {
+    const ts = audio.getOutputTimestamp ? audio.getOutputTimestamp() : null;
+    if (ts && ts.performanceTime > 0) return ts.contextTime + (at - ts.performanceTime) / 1000;
+    return audio.currentTime + (at - performance.now()) / 1000 - (audio.outputLatency || audio.baseLatency || 0);
+  }
+  // Play a clip so it is heard at `at`; skipped (null) if it can no longer start within `maxLateMs`.
+  function playAt(name, at, {maxLateMs = 150, channel} = {}) {
+    const buffer = clips[name];
+    if (!buffer || !isSpeaker(channel)) return null;
+    if (audio.state !== "running") audio.resume();
+    const when = contextTimeFor(at);
+    if ((audio.currentTime - when) * 1000 > maxLateMs) return null;
+    const source = audio.createBufferSource();
+    source.buffer = buffer;
+    source.connect(audio.destination);
+    source.start(Math.max(when, audio.currentTime));
+    return source;
+  }
+  // Bluetooth speakers and the system mixer put an idle output to sleep and need about a second to wake,
+  // which swallows a whole short beep. While a sound option is on, play an inaudible tone (40 Hz, -60 dB) so the
+  // output stays awake and every beep is heard. At that level Chrome also counts the tab as playing sound, so a
+  // monitor tab in the background is neither slowed down nor put to sleep.
+  function syncKeepAwake() {
+    const on = unlocked && wanted();
+    if (on && !keepAwake) {
+      const osc = audio.createOscillator(), gain = audio.createGain();
+      osc.frequency.value = 40;
+      gain.gain.value = 0.001;
+      osc.connect(gain).connect(audio.destination);
+      osc.start();
+      keepAwake = osc;
+    } else if (!on && keepAwake) {
+      keepAwake.stop();
+      keepAwake = null;
+    }
+  }
+  function beep({delay = 0, freq = 1000, length = 0.2, channel} = {}) {
+    if (!isSpeaker(channel)) return;
+    if (audio.state !== "running") audio.resume();  // e.g. after the Bluetooth speaker reconnected
+    const t = audio.currentTime + delay, osc = audio.createOscillator(), gain = audio.createGain();
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.6, t + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(t); osc.stop(t + length + 0.01);
+  }
+  // Speech goes through our own queue, one utterance at a time, so that timing calls (`priority`: countdown,
+  // time remaining) can go first: they are queued ahead of every announcement, and an announcement being
+  // spoken is cut off and said again right after them.
+  const queue = [];  // [{text, priority}]
+  let current = null;  // {text, priority, utterance}
+  function speakNext() {
+    if (current && !speechSynthesis.speaking && !speechSynthesis.pending) current = null;  // an end event got lost
+    if (current || !queue.length) return;
+    const item = current = queue.shift();
+    item.utterance = new SpeechSynthesisUtterance(item.text);  // kept referenced: Chrome drops events of collected ones
+    item.utterance.lang = "en-US"; item.utterance.rate = 1.1;
+    item.utterance.onend = item.utterance.onerror = () => {
+      if (current !== item) return;  // cut off by a timing call: already handled
+      current = null;
+      speakNext();
+    };
+    speechSynthesis.speak(item.utterance);
+  }
+  function say(text, {priority = false, channel} = {}) {
+    if (!("speechSynthesis" in window) || !isSpeaker(channel)) return;
+    const item = {text, priority};
+    if (!priority) {
+      queue.push(item);
+    } else {
+      const firstNormal = queue.findIndex(i => !i.priority);
+      queue.splice(firstNormal < 0 ? queue.length : firstNormal, 0, item);
+      if (current && !current.priority) {
+        queue.splice(queue.indexOf(item) + 1, 0, {text: current.text, priority: false});  // say it again afterwards
+        current = null;
+        speechSynthesis.cancel();
+      }
+    }
+    speakNext();
+  }
+  function spokenTime(ms, unit = true) {
+    const total = ms / 1000, m = Math.floor(total / 60), s = (total - m * 60).toFixed(2);
+    return (m ? `${m} minute${m > 1 ? "s" : ""} ` : "") + s + (unit ? " seconds" : "");
+  }
+  // Sound options remembered per page; each button[data-opt] toggles one (its name is the sound's channel).
+  // `soundScope` groups the tabs making the same sounds (e.g. "race-12" for a race page and its monitor).
+  // Returns the live options object.
+  function options(key, defaults, buttons, onToggle, soundScope = location.pathname) {
+    scope = soundScope;
+    opts = Object.assign({...defaults}, JSON.parse(localStorage.getItem(key) || "{}"));
+    const render = () => buttons.forEach(b => b.classList.toggle("sound-on", !!opts[b.dataset.opt]));
+    wanted = () => Object.values(opts).some(Boolean);
+    for (const b of buttons) {
+      b.addEventListener("click", e => {
+        e.stopPropagation();
+        unlock();
+        opts[b.dataset.opt] = !opts[b.dataset.opt];
+        localStorage.setItem(key, JSON.stringify(opts));
+        render();
+        syncKeepAwake();
+        if (opts[b.dataset.opt]) onToggle(b.dataset.opt);
+        else release(b.dataset.opt);
+      });
+    }
+    render();
+    return opts;
+  }
+  // A race-day monitor moving on to the next race makes that race's sounds from then on.
+  function setScope(soundScope) {
+    if (soundScope === scope) return;
+    Object.keys(opts).forEach(release);
+    scope = soundScope;
+    refreshClaims();
+  }
+  // After a reload with sound options on, one click anywhere turns the sound back on.
+  function offerUnlock(hintEl) {
+    if (!wanted()) return;
+    hint = hintEl;
+    hint.style.display = "block";
+    document.addEventListener("click", unlock, {once: true});
+  }
+  return {unlock, beep, playAt, say, spokenTime, options, setScope, offerUnlock, isSpeaker,
+          get unlocked() { return unlocked; }, get clipsReady() { return CLIPS.every(n => clips[n]); },
+          get backlog() { return queue.length + (current ? 1 : 0); }};
+})();
+</script>

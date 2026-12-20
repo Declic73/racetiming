@@ -1,0 +1,28 @@
+{% extends "race/base.html" %}
+{% block content %}
+<h1>{% if object %}Edit {{ object.name }}{% else %}New race{% endif %}</h1>
+<div class="panel">
+  <form method="post" class="stacked" id="race-form">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button class="btn primary" type="submit">Save</button>
+    <a class="btn" href="{% if object %}{% url 'race_detail' object.pk %}{% else %}{% url 'race_list' %}{% endif %}">Cancel</a>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  // Show only the settings that apply to the selected race type.
+  const ONLY = {target_laps: ["laps"], duration_minutes: ["time", "quali"], quali_laps: ["quali"],
+                quali_consecutive: ["quali"]};
+  function sync() {
+    const mode = document.querySelector("input[name=mode]:checked")?.value;
+    for (const [field, modes] of Object.entries(ONLY)) {
+      const p = document.getElementById("id_" + field)?.closest("p");
+      if (p) p.hidden = !modes.includes(mode);
+    }
+  }
+  document.querySelectorAll("input[name=mode]").forEach(r => r.addEventListener("change", sync));
+  sync();
+</script>
+{% endblock %}

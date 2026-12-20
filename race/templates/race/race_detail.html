@@ -1,0 +1,162 @@
+{% extends "race/base.html" %}
+{% block title %}{{ race.name }} – Race timing{% endblock %}
+{% block head %}
+<style>
+  .race-head { display:flex; flex-wrap:wrap; gap:1rem 1.6rem; align-items:center; margin-bottom:1.3rem; }
+  .race-head h1 { margin:.1rem 0 .2rem; font-size:2.1rem; }
+  .race-head .back { font-size:.9rem; font-weight:600; }
+  .clock-card { min-width:11rem; padding:.55rem 1.3rem .65rem; border-radius:var(--radius); border:1px solid var(--line-soft);
+                background:linear-gradient(180deg, var(--panel-hi), var(--panel)); box-shadow:var(--shadow); }
+  .clock { font-size:3.2rem; font-weight:800; line-height:1.05; font-variant-numeric:tabular-nums; letter-spacing:-.02em; }
+  .clock-label { color:var(--muted); font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:.14em; }
+  .actions { margin-left:auto; display:flex; gap:.5rem; flex-wrap:wrap; }
+  .layout { display:grid; gap:1.25rem; grid-template-columns: minmax(0, 3fr) minmax(280px, 1.2fr); }
+  @media (max-width: 1000px) { .layout { grid-template-columns: 1fr; } }
+  .board-panel { padding:.5rem .6rem; overflow-x:auto; }
+  #board td { font-size:1.1rem; padding-block:.55rem; }
+  #board th { padding-block:.7rem; }
+  #board td.no { color:var(--muted); font-weight:600; }
+  #board td.name { font-weight:700; }
+  #board td.laps { font-weight:700; }
+  #board td.used { color:var(--muted); font-size:.9rem; }
+  #crossings td { font-size:.9rem; padding-block:.42rem; }
+  .start-panel { display:flex; flex-wrap:wrap; gap:.8rem 2rem; align-items:center;
+                 border-color:color-mix(in srgb, var(--ok) 35%, var(--line-soft)); }
+  .start-panel form { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
+  .start-panel .btn.go { font-size:1.15rem; padding:.7rem 1.5rem; }
+  .start-panel input.time24 { font-size:1.1rem; padding:.45rem .6rem; width:7.5rem; font-variant-numeric:tabular-nums; }
+  #board .driver-link { all:unset; cursor:pointer; font-weight:inherit; border-bottom:1px dotted var(--muted); }
+  #board .driver-link:hover, #board .driver-link:focus-visible { color:var(--accent); border-bottom-color:var(--accent); }
+  .driver-dialog { width:min(1000px, 96vw); height:min(860px, 92vh); padding:0; border:1px solid var(--line); border-radius:16px;
+                   background:var(--bg); color:var(--fg); overflow:hidden; }
+  .driver-dialog::backdrop { background:rgba(0, 0, 0, .55); backdrop-filter:blur(2px); }
+  .driver-dialog form { position:absolute; top:.6rem; right:.7rem; z-index:1; }
+  .driver-dialog iframe { width:100%; height:100%; border:0; display:block; }
+  .next-race { display:flex; flex-wrap:wrap; gap:.6rem 1.2rem; align-items:center; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="race-head">
+  <div>
+    {% if race.event %}<a class="back" href="{% url 'event_detail' race.event.pk %}">← {{ race.event.name }}</a>{% endif %}
+    <h1>{{ race.name }}</h1>
+    <span class="muted">
+      {% if race.mode == "laps" %}{{ race.target_laps }} laps
+      {% elif race.mode == "quali" %}Qualifying · {{ race.duration_minutes }} minute{{ race.duration_minutes|pluralize }} · best {{ race.quali_laps }} {% if race.quali_consecutive %}consecutive {% endif %}lap{{ race.quali_laps|pluralize }}
+      {% else %}{{ race.duration_minutes }} minute{{ race.duration_minutes|pluralize }} + finish lap{% endif %}
+      · min lap {% if race.start_us is None %}{{ track.min_lap_seconds }}{% else %}{{ race.min_lap_seconds }}{% endif %} s
+      {% if race.scheduled_at %} · planned <strong>{{ race.scheduled_at|time:"H:i" }}</strong>{% endif %}</span>
+  </div>
+  <div class="clock-card">
+    <div class="clock-label" id="clock-label">{% if race.mode == "laps" %}Elapsed{% else %}Remaining{% endif %}</div>
+    <div class="clock" id="clock">--:--</div>
+  </div>
+  <div class="actions">
+    <form class="inline" method="post" action="{% url 'race_end' race.pk %}" data-state="scheduled running" data-after-start
+          {% if race.state != "running" %}hidden{% endif %} onsubmit="return confirm('End the session? Later crossings will not count.')">{% csrf_token %}
+      <button class="btn stop" type="submit">■ End</button></form>
+    <form class="inline" method="post" action="{% url 'race_reset' race.pk %}" data-state="scheduled running finished"
+          {% if race.state == "ready" %}hidden{% endif %} onsubmit="return confirm('Reset this race? Results and any scheduled start are cleared.')">{% csrf_token %}
+      <button class="btn" type="submit"><span data-before-start {% if race.state != "scheduled" %}hidden{% endif %}>✕ Cancel start</span><span data-after-start {% if race.state == "scheduled" %}hidden{% endif %}>↺ Reset</span></button></form>
+    <a class="btn" href="{% url 'monitor' %}" target="monitor" title="The one monitor page: shows the race of the moment, else training">🖥 Monitor</a>
+    <a class="btn" href="{% url 'race_results' race.pk %}?print=1" target="_blank" title="Result sheet with every lap, ready to print">🖨 Print results</a>
+    {% if race.mode != "quali" %}<a class="btn" href="{% url 'race_results' race.pk %}#positions" target="_blank" title="Every driver's position lap after lap">📈 Lap chart</a>{% endif %}
+    <a class="btn" href="{% url 'race_edit' race.pk %}">Edit</a>
+  </div>
+</div>
+{% if following %}
+<div class="panel next-race" data-state="finished" {% if race.state != "finished" %}hidden{% endif %}>
+  <a class="btn go big" href="{% url 'race_detail' following.pk %}">➡ Next race: {{ following.name }}</a>
+  {% if following.scheduled_at %}<span class="muted">planned {{ following.scheduled_at|time:"H:i" }}</span>{% endif %}
+</div>
+{% endif %}
+{% if race.mode == "quali" and not race.event %}
+<div class="panel next-race" data-state="running finished" {% if race.state == "ready" or race.state == "scheduled" %}hidden{% endif %}>
+  {% if next_race %}
+    <a class="btn go big" href="{% url 'race_detail' next_race.pk %}">➡ Go to the race: {{ next_race.name }}</a>
+    <span class="muted">grid from this qualifying</span>
+  {% else %}
+    <a class="btn go big" href="{% url 'race_new' %}?from={{ race.pk }}">🏁 Go to the race</a>
+    <span class="muted">creates the race with these drivers, starting grid in qualifying order</span>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="panel start-panel" data-state="ready" {% if race.state != "ready" %}hidden{% endif %}>
+  {% if race.auto_held %}<p class="muted" style="flex-basis:100%;margin:0">⏸ Automatic start cancelled: the race day waits for this race.
+    Start it here, or delay the remaining races on the race-day page to have it start automatically.</p>{% endif %}
+  <form class="inline start-form" method="post" action="{% url 'race_start' race.pk %}">{% csrf_token %}
+    <button class="btn go" type="submit">▶ START NOW</button>
+  </form>
+  <form class="inline start-form" method="post" action="{% url 'race_start' race.pk %}">{% csrf_token %}
+    <span class="muted">or start at</span>
+    <input type="text" class="time24" name="start_at" value="{{ suggested_start|time:'H:i:s' }}" aria-label="Start time (24-hour)"
+           inputmode="numeric" maxlength="8" placeholder="HH:MM:SS" autocomplete="off" title="24-hour time, e.g. 18:30 or 18:30:15"
+           pattern="\s*([01]?[0-9]|2[0-3])[:.]?[0-5][0-9]([:.][0-5][0-9])?\s*">
+    <button class="btn primary" type="submit" name="when" value="at">⏱ Schedule start</button>
+    <span class="muted">or in</span>
+    <button class="btn" type="submit" name="in_minutes" value="2">2 min</button>
+    <button class="btn" type="submit" name="in_minutes" value="5">5 min</button>
+    <button class="btn" type="submit" name="in_minutes" value="10">10 min</button>
+  </form>
+</div>
+<ul class="messages" id="start-error" hidden><li class="error"></li></ul>
+
+<div id="hint" class="sound-hint">🔊 Click anywhere on the page to turn the voice back on.</div>
+<div id="banner" class="banner ready">Loading…</div>
+
+<div class="layout">
+  <div class="panel board-panel"><table id="board" class="live-board"><thead></thead><tbody></tbody></table></div>
+  <div class="panel">
+    <h2>Crossings</h2>
+    <table><thead><tr><th>Time</th><th>Who</th><th class="num">Lap</th></tr></thead><tbody id="crossings"></tbody></table>
+  </div>
+</div>
+<dialog id="driver-dialog" class="driver-dialog" aria-label="Lap times">
+  <form method="dialog"><button class="btn small" type="submit">✕ Close</button></form>
+  <iframe title="Lap times"></iframe>
+</dialog>
+{% endblock %}
+{% block scripts %}
+{% include "race/_sound.html" %}
+{% include "race/_live.html" %}
+<script>
+  // The start countdown and the race announcements are always on (no buttons).
+  const sound = Sound.options("raceSound", {countdown: true, race: true}, [], () => {}, "race-{{ race.pk }}");
+  Object.assign(sound, {countdown: true, race: true});
+  Sound.offerUnlock(document.getElementById("hint"));
+  const refresh = startLive("{% url 'race_live' race.pk %}", {
+    clock: document.getElementById("clock"), clockLabel: document.getElementById("clock-label"),
+    banner: document.getElementById("banner"), table: document.getElementById("board"),
+    crossings: document.getElementById("crossings"),
+    driverLinks: true, fun: true,
+  });
+  // A click on a driver's name shows their laps and lap-time curve over the race page (which keeps running).
+  const DRIVER_URL = "{% url 'race_driver' race.pk 'TRANSPONDER' %}", driverDialog = document.getElementById("driver-dialog");
+  document.getElementById("board").addEventListener("click", e => {
+    const link = e.target.closest(".driver-link");
+    if (!link) return;
+    driverDialog.querySelector("iframe").src = DRIVER_URL.replace("TRANSPONDER", encodeURIComponent(link.dataset.transponder)) + "?embed=1";
+    driverDialog.showModal();
+  });
+  driverDialog.addEventListener("close", () => { driverDialog.querySelector("iframe").src = "about:blank"; });
+  // Start / schedule without reloading: the click also allows sound, so the countdown voice keeps working.
+  for (const form of document.querySelectorAll("form.start-form")) {
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      Sound.unlock();
+      const error = document.getElementById("start-error");
+      try {
+        const r = await fetch(form.action, {method: "POST", body: new FormData(form, e.submitter), headers: {Accept: "application/json"}});
+        const result = await r.json();
+        error.hidden = !result.error;
+        error.firstElementChild.textContent = result.error || "";
+      } catch (err) {
+        error.hidden = false;
+        error.firstElementChild.textContent = "The server did not answer. Try again.";
+      }
+      refresh();
+    });
+  }
+</script>
+{% endblock %}

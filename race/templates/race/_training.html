@@ -1,0 +1,115 @@
+<style>
+  /* Training board, shared by the training page and the monitor. --t-scale shrinks it to fit (monitor). */
+  #announce { display:none; margin-bottom:1vw; padding:.8vw 1.5vw; border-radius:1.2vw; font-size:calc(2.6vw * var(--t-scale, 1)); font-weight:800;
+              background:linear-gradient(90deg, color-mix(in srgb, var(--sb) 26%, transparent), color-mix(in srgb, var(--sb) 8%, transparent));
+              color:var(--sb); border:2px solid var(--sb); box-shadow:0 12px 34px -14px var(--sb); }
+  #announce.show { display:block; animation: pop .5s cubic-bezier(.2, 1.4, .3, 1); }
+  @keyframes pop { from { transform:translateY(-.6vw) scale(.96); opacity:.2; } to { transform:none; opacity:1; } }
+  #drivers { width:100%; border-collapse:separate; border-spacing:0 calc(.5vw * var(--t-scale, 1)); }
+  #drivers th { font-size:max(calc(1.1vw * var(--t-scale, 1)), 11px); padding:0 1.2vw; border:0; }
+  #drivers td { background-color:var(--panel); border:0; border-block:1px solid var(--line-soft); padding:calc(.7vw * var(--t-scale, 1)) 1.2vw;
+                font-variant-numeric:tabular-nums; }
+  #drivers td:first-child { border-radius:1vw 0 0 1vw; border-left:1px solid var(--line-soft); }
+  #drivers td:last-child { border-radius:0 1vw 1vw 0; border-right:1px solid var(--line-soft); }
+  #drivers tbody tr:hover { background-color:transparent; }
+  #drivers .pos { font-size:calc(2.6vw * var(--t-scale, 1)); font-weight:800; color:var(--muted); width:5vw; text-align:center; }
+  #drivers .who { font-size:calc(3.6vw * var(--t-scale, 1)); font-weight:800; line-height:1.1; white-space:nowrap; letter-spacing:-.01em; }
+  #drivers .brand { width:1%; white-space:nowrap; font-size:calc(3.6vw * var(--t-scale, 1)); padding-left:0; }
+  #drivers .who small { display:block; font-size:max(calc(1.1vw * var(--t-scale, 1)), 10px); font-weight:400; color:var(--muted); }
+  #drivers .cur { font-size:calc(4.6vw * var(--t-scale, 1)); font-weight:800; color:var(--warn); text-align:right; width:17vw; }
+  #drivers .best { font-size:calc(4.6vw * var(--t-scale, 1)); font-weight:800; text-align:right; width:19vw; }
+  #drivers .last { font-size:calc(2.8vw * var(--t-scale, 1)); text-align:right; width:15vw; }
+  #drivers .laps { font-size:calc(2.4vw * var(--t-scale, 1)); text-align:right; color:var(--muted); width:7vw; }
+  #drivers tr.fastest td { background-image:linear-gradient(color-mix(in srgb, var(--sb) 14%, transparent), color-mix(in srgb, var(--sb) 14%, transparent)); }
+  #drivers tr.fastest td:first-child { box-shadow: inset .5vw 0 0 var(--sb); }
+  #drivers .empty { text-align:center; color:var(--muted); font-size:2vw; padding:4vw !important; }
+  #drivers tr.break td { opacity:.45; }
+  #drivers .cur .paused { font-size:calc(2.4vw * var(--t-scale, 1)); color:var(--muted); }
+</style>
+<script>
+// Training board, shared by the training page and the monitor: every driver of the session, beeps, lap times and
+// the fastest-lap call (the page's sound options `opts`: beep, laps, fastest). Polls only while `active()`; when it
+// becomes active again, the passings already there are only marked as seen (no burst of beeps).
+const CROWDED = 8;
+// numbers: false (the monitor) shows the name alone: no race number or transponder line (a driver without a
+// competitor is named after the transponder anyway, "TX 1234"). colors (the monitor): each driver's colour bar
+// before the name, and the laps cell flashes on a new lap.
+function startTraining({url, opts, table, announce, assignUrl, numbers = true, colors = false, active = () => true,
+                        onData = () => {}, onCrowd = () => {}}) {
+  const seen = new Set();
+  let last = null, fetchedAt = 0, fastestId, primed = false, announceTimer, wasActive = false, prevLaps = {}, lapAt = {};
+
+  function showFastest(f) {
+    announce.innerHTML = `🟣 FASTEST LAP · ${esc(f.name)} · ${fmtTime(f.lap_ms)}`;
+    announce.classList.remove("show"); void announce.offsetWidth; announce.classList.add("show");
+    clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => announce.classList.remove("show"), 8000);
+    if (opts.fastest) Sound.say(`Fastest lap, ${f.name}, ${Sound.spokenTime(f.lap_ms)}`, {channel: "fastest"});
+  }
+
+  // Beep for every new passing; read lap times. On (re)activation the existing passings are only marked as seen.
+  function newPassings(data, newFastestId) {
+    const fresh = data.passings.filter(p => !seen.has(p.id));
+    if (seen.size > 1000) seen.clear();
+    for (const p of data.passings) seen.add(p.id);
+    if (!primed) { primed = true; return; }
+    fresh.forEach((p, i) => {
+      if (opts.beep) Sound.beep({delay: i * 0.25, channel: "beep"});
+      const announcedAsFastest = opts.fastest && p.id === newFastestId;
+      if (opts.laps && p.kind === "lap" && !announcedAsFastest && Sound.backlog < 3) {
+        Sound.say(`${p.name}, ${Sound.spokenTime(p.lap_ms, false)}`, {channel: "laps"});
+      }
+    });
+  }
+
+  function tick() {
+    if (last) {
+      const drift = performance.now() - fetchedAt;
+      for (const t of table.querySelectorAll(".tick")) t.textContent = fmtRun(Number(t.dataset.ms) + drift);
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  const current = () => {
+    const on = active();
+    if (on && !wasActive) { primed = false; fastestId = undefined; seen.clear(); }
+    wasActive = on;
+    return on ? url : null;
+  };
+  poll(current, data => {
+    if (!active()) return;  // switched away while the request was under way
+    last = data; fetchedAt = performance.now();
+    onData(data);
+    const newId = data.fastest ? data.fastest.id : null;
+    const newFastest = fastestId !== undefined && newId && newId !== fastestId;  // not on (re)activation
+    newPassings(data, newFastest ? newId : null);
+    if (newFastest) showFastest(data.fastest);
+    fastestId = newId;
+
+    // Places by best lap. With more than CROWDED drivers the board shows the CROWDED who crossed the line last,
+    // the latest on top, so it stays readable.
+    const place = new Map(data.drivers.map((d, i) => [d, i + 1]));
+    const crowded = data.drivers.length > CROWDED;
+    const shown = crowded ? [...data.drivers].sort((a, b) => b.last_crossing_us - a.last_crossing_us).slice(0, CROWDED) : data.drivers;
+    onCrowd(crowded ? `${data.drivers.length} drivers · the ${CROWDED} latest across the line, newest on top` : "");
+    const now = performance.now();
+    if (colors) {
+      for (const d of data.drivers) if (prevLaps[d.transponder] !== undefined && prevLaps[d.transponder] !== d.laps) lapAt[d.transponder] = now;
+      prevLaps = Object.fromEntries(data.drivers.map(d => [d.transponder, d.laps]));
+    }
+    keyedRows(table.tBodies[0], shown, d => d.transponder, d => [
+        ["pos", d.best_ms !== null ? `<span class="pos-badge ${place.get(d) <= 3 ? "p" + place.get(d) : ""}">${place.get(d)}</span>` : ""],
+        ["who", !numbers ? (colors ? driverBar(d.transponder) : "") + esc(d.name) : `${esc(d.name)}<small>${d.number ? "#" + esc(d.number) + " · " : ""}${d.assigned ? esc(d.transponder)
+            : `<a href="${assignUrl}${encodeURIComponent(d.transponder)}">assign a name</a>`}</small>`],
+        ["brand", driverMarks(d, true)],  // flag and brand in their own column after the name: they line up
+        ["cur", d.current_lap_ms !== null ? `<span class="tick" data-ms="${d.current_lap_ms}">${fmtRun(d.current_lap_ms)}</span>`
+                : '<span class="paused">on break</span>'],
+        [`best ${d.is_fastest ? "sb" : ""}`, fmtTime(d.best_ms)],
+        [`last ${d.last_is_best ? (d.is_fastest ? "sb" : "pb") : ""}`, fmtTime(d.last_ms)],
+        [now - (lapAt[d.transponder] ?? -Infinity) < 1200 ? "laps lap-flash" : "laps", String(d.laps)],
+      ], d => `${d.is_fastest ? "fastest" : ""} ${d.on_track ? "" : "break"}`,
+      '<tr><td class="empty" colspan="7">No driver yet this session. Laps appear as soon as a transponder crosses the loop.</td></tr>');
+  }, 500);  // poll twice a second so the beep follows the crossing closely
+}
+</script>

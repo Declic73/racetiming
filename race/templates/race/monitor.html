@@ -1,0 +1,535 @@
+{% extends "race/base.html" %}
+{% block title %}Monitor{% endblock %}
+{% block head %}
+<style>
+  /* The one monitor page, left open all day on a TV: the race of the moment, else training (see monitor_now). Sizes
+     follow the screen width. It looks like a broadcast timing screen: its own typeface, a header bar coloured by the
+     phase of the session with a progress line, the drivers as cards. The contrast themes stay plain: solid colours,
+     no backdrop, sheen or glow. */
+  /* Saira (Open Font License, race/fonts/): one variable file per style, weights 100-900 and widths 50-125 %. */
+  @font-face { font-family:Saira; font-style:normal; font-weight:100 900; font-stretch:50% 125%; font-display:swap;
+               src:url("{% url 'font_file' 'saira-latin-normal' %}") format("woff2");
+               unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+  @font-face { font-family:Saira; font-style:italic; font-weight:100 900; font-stretch:50% 125%; font-display:swap;
+               src:url("{% url 'font_file' 'saira-latin-italic' %}") format("woff2");
+               unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+  @font-face { font-family:Saira; font-style:normal; font-weight:100 900; font-stretch:50% 125%; font-display:swap;
+               src:url("{% url 'font_file' 'saira-latin-ext-normal' %}") format("woff2");
+               unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+  @font-face { font-family:Saira; font-style:italic; font-weight:100 900; font-stretch:50% 125%; font-display:swap;
+               src:url("{% url 'font_file' 'saira-latin-ext-italic' %}") format("woff2");
+               unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+
+  /* --card: the sheen over a row (its colour stays the background colour, so the lap and leader flashes show);
+     --shade: the shadow under rows; --clock-*: the time box, dark like a scoreboard on every theme. */
+  body { overflow:hidden; font-family:Saira, var(--font);
+         --card:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,0) 62%); --shade:rgba(0,0,0,.5);
+         --clock-bg:linear-gradient(180deg, #171f2e, #05080d); --clock-fg:#f5f8fc; --clock-dim:#93a1b8; --clock-line:rgba(255,255,255,.12);
+         --amber:#ffb020; }
+  [data-theme="light"] body { --card:linear-gradient(180deg, rgba(255,255,255,0) 38%, rgba(16,24,40,.045)); --shade:rgba(16,24,40,.2); }
+  [data-theme^="contrast"] body { --card:none; --shade:transparent; --clock-bg:var(--panel); --clock-fg:var(--fg); --clock-dim:var(--muted);
+                                  --clock-line:var(--line); --amber:var(--warn); }
+  /* Backdrop: a chequered flag fading out of the top right corner, racing stripes rising from the bottom left. */
+  body::before, body::after { content:""; position:fixed; inset:0; z-index:-1; pointer-events:none; }
+  body::before { background:repeating-conic-gradient(color-mix(in srgb, var(--fg) 6%, transparent) 0 25%, transparent 0 50%) 0 0/3.6vw 3.6vw;
+                 -webkit-mask-image:radial-gradient(70vw 42vw at 100% 0, #000, transparent 72%);
+                 mask-image:radial-gradient(70vw 42vw at 100% 0, #000, transparent 72%); }
+  body::after { background:linear-gradient(118deg, transparent 9%, color-mix(in srgb, var(--accent) 11%, transparent) 9% 12.5%, transparent 12.5% 14%,
+                                           color-mix(in srgb, var(--accent) 8%, transparent) 14% 16.2%, transparent 16.2% 17.7%,
+                                           color-mix(in srgb, var(--sb) 8%, transparent) 17.7% 18.8%, transparent 18.8%);
+                -webkit-mask-image:linear-gradient(0deg, #000 10%, transparent 75%); mask-image:linear-gradient(0deg, #000 10%, transparent 75%); }
+  [data-theme^="contrast"] body::before, [data-theme^="contrast"] body::after { display:none; }
+  main.monitor { max-width:none; padding:1.1vw 1.6vw 3.2vw; }
+
+  /* ---- Header bar. --phase colours it: training blue, a start coming amber, racing green, results gold. ---- */
+  .mon-head { --phase:var(--accent); position:relative; display:flex; align-items:center; gap:1.5vw; min-height:7.6vw; margin-bottom:1vw;
+              padding:.6vw .9vw .95vw; border-radius:1.4vw; border:1px solid var(--line-soft); overflow:hidden; box-shadow:var(--shadow);
+              background:linear-gradient(100deg, color-mix(in srgb, var(--phase) 24%, var(--panel)), var(--panel) 44%, var(--panel-hi)); }
+  .mon-head[data-phase="starting"] { --phase:var(--amber); }
+  .mon-head[data-phase="live"] { --phase:var(--ok); }
+  .mon-head[data-phase="finish"] { --phase:var(--fg); }
+  .mon-head:is([data-phase="results"], [data-phase="final"]) { --phase:var(--gold-2); }
+  [data-theme^="contrast"] .mon-head { background:var(--panel); border:2px solid var(--line); }
+  /* Current track's logo: small, before the title, on a white tile so any logo reads on every theme. */
+  .track-logo { height:5.6vw; max-width:12vw; object-fit:contain; background:#fff; border-radius:.9vw; padding:.3vw; flex:none;
+                box-shadow:0 .4vw 1.1vw -.5vw rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.08); }
+  .track-logo[hidden] { display:none; }
+  .mon-titles { flex:1; min-width:0; }
+  .mon-head h1 { display:block; margin:0; padding-right:.2em; font:italic 800 3.5vw/1.08 Saira, var(--font); letter-spacing:0; text-transform:uppercase;
+                 white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mon-sub { display:flex; align-items:center; gap:.8vw; margin-top:.4vw; min-width:0; }
+  .mon-head .rule { color:var(--muted); font-size:1.45vw; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* The phase of what is shown: Free practice, Up next, Starting, Live, Finish, Results. */
+  .chip { flex:none; display:inline-flex; align-items:center; gap:.5vw; padding:.08vw .85vw; border-radius:.45vw; white-space:nowrap;
+          font:italic 800 1.15vw/1.6 Saira, var(--font); letter-spacing:.16em; text-transform:uppercase; color:var(--on-accent); background:var(--phase); }
+  .chip:empty { display:none; }
+  [data-phase="next"] .chip { color:var(--fg); background:var(--chip); }
+  [data-phase="starting"] .chip { color:#1a1200; }
+  [data-phase="live"] .chip { color:var(--on-ok); box-shadow:0 0 1.5vw -.35vw var(--ok); }
+  [data-phase="live"] .chip::before { content:""; width:.62vw; height:.62vw; border-radius:50%; background:currentColor; animation:live-dot 1.6s ease-out infinite; }
+  [data-phase="finish"] .chip { color:#111; background:#fff; box-shadow:0 0 0 1px #111; }
+  [data-phase="finish"] .chip::before { content:""; width:1.8vw; height:1.05vw; border-radius:.15vw; box-shadow:0 0 0 1px #111;
+                                        background:repeating-conic-gradient(#fff 0 25%, #111 0 50%) 0 0/.7vw .7vw; }
+  :is([data-phase="results"], [data-phase="final"]) .chip { color:var(--on-medal); background:linear-gradient(135deg, var(--gold), var(--gold-2)); }
+  [data-theme^="contrast"] .chip { box-shadow:0 0 0 2px var(--fg); }
+  /* Racing slashes between the title and the time. */
+  .mon-slashes { flex:none; align-self:stretch; width:8.5vw; margin:-.8vw 0 -1.2vw; transform:skewX(-24deg);
+                 background:linear-gradient(90deg, color-mix(in srgb, var(--phase) 50%, transparent) 0 22%, transparent 22% 36%,
+                                            color-mix(in srgb, var(--phase) 30%, transparent) 36% 52%, transparent 52% 66%,
+                                            color-mix(in srgb, var(--phase) 15%, transparent) 66% 76%, transparent 76%); }
+  [data-theme^="contrast"] .mon-slashes { display:none; }
+  .mon-head .clock { flex:none; min-width:14vw; text-align:right; padding:.3vw 1.3vw .5vw; border-radius:1.1vw; color:var(--clock-fg);
+                     background:var(--clock-bg); border:1px solid var(--clock-line);
+                     box-shadow:inset 0 1px 0 rgba(255,255,255,.08), 0 .7vw 1.6vw -.9vw rgba(0,0,0,.8); }
+  .mon-head .clock[hidden] { display:none; }
+  .mon-head .clock div:first-child { color:var(--clock-dim); font-size:.95vw; line-height:1.3; font-weight:700; text-transform:uppercase;
+                                     letter-spacing:.22em; }
+  #clock { font-size:5.2vw; font-weight:800; font-variant-numeric:tabular-nums; line-height:.98; }
+  .mon-head[data-phase="starting"] #clock { color:var(--amber); }
+  [data-theme^="contrast"] .mon-head .clock { box-shadow:none; border-width:2px; }
+  /* Last minute of a time-limited session: red time and a flashing red border (inset shadow: no layout shift). */
+  .mon-head .clock.last-minute { --red:#ff5252; background:linear-gradient(180deg, #3d0e14, #14060a); animation:last-minute 1s ease-in-out infinite; }
+  [data-theme^="contrast"] .mon-head .clock.last-minute { --red:var(--bad); background:var(--panel); }
+  .mon-head .clock.last-minute #clock, .mon-head .clock.last-minute #clock-label { color:var(--red); }
+  @keyframes last-minute {
+    0%, 100% { box-shadow:inset 0 0 0 .35vw var(--red), 0 0 2.2vw .2vw color-mix(in srgb, var(--red) 60%, transparent); }
+    50% { box-shadow:inset 0 0 0 .35vw color-mix(in srgb, var(--red) 20%, transparent), 0 0 0 0 transparent; }
+  }
+  /* Progress line along the bottom of the header: how far the race is (--p, 0 to 1, set by the live board). */
+  .mon-progress { position:absolute; left:0; right:0; bottom:0; height:.38vw; background:color-mix(in srgb, var(--fg) 10%, transparent); }
+  .mon-progress i { display:block; height:100%; transform-origin:0 50%; transform:scaleX(var(--p, 0)); transition:transform .5s linear;
+                    background:linear-gradient(90deg, color-mix(in srgb, var(--phase) 45%, transparent), var(--phase)); }
+
+  /* A new session on screen: the title and the slashes slide in, the board fades up (a section's animation starts
+     again each time it is shown). */
+  .mon-head.swap h1 { animation:title-in .7s var(--ease) backwards; }
+  .mon-head.swap .mon-sub { animation:title-in .7s .12s var(--ease) backwards; }
+  .mon-head.swap .mon-slashes { animation:slash-in .9s var(--ease) backwards; }
+  main.monitor section { animation:view-in .6s var(--ease) backwards; }
+  @keyframes title-in { from { opacity:0; transform:translateX(-2.5vw); } }
+  @keyframes slash-in { from { opacity:0; transform:translateX(-30vw) skewX(-24deg); } }
+  @keyframes view-in { from { opacity:0; transform:translateY(1.2vw); } }
+  main.monitor .sound-hint { font-size:1.2vw; padding:.4vw 1vw; margin-bottom:.8vw; border-radius:.8vw; }
+  main.monitor .banner { font-size:1.5vw; padding:.55vw 1.2vw; margin-bottom:.9vw; border-radius:1vw; }
+  main.monitor .banner.ready { background:var(--card) var(--panel); }
+  main.monitor .banner.ready::before { display:none; }
+  /* While racing the format is already under the title: the board gets the room. Flag, warnings etc. still show. */
+  #banner.racing { display:none; }
+
+  /* ---- Boards: every driver a card ---- */
+  .live-board th { font-weight:700; font-stretch:92%; letter-spacing:.16em; }
+  /* Position: the medal colours for the first three, a quiet chip for the others. */
+  main.monitor .pos-badge { min-width:1.7em; height:1.38em; padding:0 .3em; border-radius:.3em; font-weight:800; font-style:italic; }
+  main.monitor .pos-badge:not(.p1, .p2, .p3, .grid, .none) { background:color-mix(in srgb, var(--fg) 9%, transparent); box-shadow:inset 0 0 0 1px var(--line-soft); }
+  main.monitor .pos-badge:is(.p1, .p2, .p3) { box-shadow:inset 0 1px 0 rgba(255,255,255,.6), 0 .22em .55em -.25em rgba(0,0,0,.65); }
+  [data-theme^="contrast"] main.monitor .pos-badge:is(.p1, .p2, .p3) { box-shadow:none; }
+  /* Each driver's own colour, as on their cartoon car. */
+  .driver-bar { display:inline-block; width:.2em; height:1em; margin-right:.42em; border-radius:.1em; vertical-align:-.14em;
+                background:hsl(var(--hue) 85% 55%); box-shadow:0 0 .55em -.1em hsl(var(--hue) 85% 55%); }
+  [data-theme^="contrast"] .driver-bar { box-shadow:none; }
+  :is([data-theme="dark"], [data-theme="racing"]) main.monitor .sb { text-shadow:0 0 .7em color-mix(in srgb, var(--sb) 60%, transparent); }
+  /* Row size: --row-font is set by fit() so every driver (12 and more) fits between the header and the footer bar,
+     whatever the screen height; never larger than 2.1vw. */
+  #board { --row-font:2.1vw; border-collapse:separate; border-spacing:0 calc(var(--row-font) * .16); margin-top:calc(var(--row-font) * -.16); }
+  #board th { font-size:max(.85vw, 11px); padding:.3vw .9vw .05vw; border:0; }
+  #board td { font-size:var(--row-font); font-weight:600; line-height:1.2; padding:.16em .45em; font-variant-numeric:tabular-nums; border:0;
+              background:var(--card) var(--panel); border-block:1px solid var(--line-soft); box-shadow:0 .5em .55em -.5em var(--shade); }
+  #board td:first-child { border-left:1px solid var(--line-soft); border-radius:1vw 0 0 1vw; }
+  #board td:last-child { border-right:1px solid var(--line-soft); border-radius:0 1vw 1vw 0; }
+  #board tbody tr:hover { background-color:transparent; }
+  #board td.pos { padding-inline:.7vw; }
+  #board td.name { font-weight:700; white-space:nowrap; }
+  #board td.laps { font-weight:800; }
+  #board td.cur { color:var(--warn); }
+  #board td.gap { color:var(--muted); }
+  #board td.qual { font-weight:800; color:var(--fg); }
+  #board td.used { color:var(--muted); font-size:calc(var(--row-font) * .66); }
+  #board tr.leader td { border-color:color-mix(in srgb, var(--lead-line) 55%, transparent);
+                        background-image:var(--card), linear-gradient(var(--lead), var(--lead)); }
+  #board tr.new-leader td { animation:leader-glow 2.8s var(--ease); }
+  #board tr.new-leader td.name { background-image:linear-gradient(105deg, transparent 35%, rgba(255,255,255,.5) 50%, transparent 65%),
+                                   linear-gradient(var(--lead), var(--lead));
+                                 background-size:300% 100%, auto; animation:leader-glow 2.8s var(--ease), shine 1.3s .25s ease-in-out both; }
+  #board tr.leader td:first-child { box-shadow:inset .45vw 0 0 var(--lead-line), 0 .5em .55em -.5em var(--shade); }
+  /* Training board on the monitor (over _training.html's look, which the training page keeps). */
+  main.monitor #drivers td { background:var(--card) var(--panel); box-shadow:0 .5vw .6vw -.5vw var(--shade); }
+  main.monitor #drivers .who { font-weight:700; letter-spacing:0; }
+  main.monitor #drivers .cur { font-weight:700; }
+  main.monitor #drivers .last { font-weight:600; }
+  main.monitor #drivers .laps { font-weight:600; }
+  main.monitor #drivers tr.fastest td { border-color:color-mix(in srgb, var(--sb) 45%, transparent); }
+  main.monitor #announce { font-style:italic; text-transform:uppercase; }
+
+  /* ---- Finished race day: the whole ranking (scrolling when it does not fit) and a virtual podium, in turn. ---- */
+  #day-ranking { position:relative; overflow:hidden; height:calc(100vh - 16vw); }
+  #day-table { width:100%; border-collapse:separate; border-spacing:0 .45vw; }
+  #day-table th { font-size:max(.85vw, 11px); padding:.3vw .9vw; border:0; }
+  #day-table td { font-size:2.2vw; font-weight:600; padding:.35vw .9vw; background:var(--card) var(--panel); border:0; border-block:1px solid var(--line-soft);
+                  font-variant-numeric:tabular-nums; }
+  #day-table td:first-child { border-left:1px solid var(--line-soft); border-radius:1vw 0 0 1vw; width:6vw; }
+  #day-table td:last-child { border-right:1px solid var(--line-soft); border-radius:0 1vw 1vw 0; font-weight:800; }
+  /* As on the race board: name, then flag and brand right after it; the points take the room left. */
+  #day-table td.name { font-weight:700; width:1%; white-space:nowrap; padding-right:2vw; }
+  #day-table td.round { font-weight:700; white-space:nowrap; }
+  #day-table td.round small { margin-left:.4em; font-size:.55em; font-weight:600; color:var(--muted); }
+  #day-table td.round.dropped { opacity:.4; text-decoration:line-through; }
+  #day-table td:nth-child(2), #day-table td.brand { width:1%; white-space:nowrap; }
+  .podium .plate .brand-badge, .podium .plate .brand-logo, .podium .plate .country-flag { margin:0 0 0 .5vw; }
+  #day-table .final-badge { display:inline-grid; place-items:center; min-width:1.8em; height:1.6em; border-radius:.4em; font-weight:800;
+                            font-style:italic; color:#fff; background:var(--accent); font-size:.8em; }
+  #day-table tr.final-B .final-badge { background:var(--sb); }
+  #day-table tr.final-C .final-badge { background:var(--ok); }
+  #day-table tr.final-D .final-badge { background:var(--warn); }
+  #day-podium { position:relative; height:calc(100vh - 16vw); overflow:hidden; }
+  /* Light rays turning slowly behind the podium. */
+  #day-podium::before { content:""; position:absolute; left:50%; top:62%; width:150vw; height:150vw; margin:-75vw 0 0 -75vw;
+                        background:repeating-conic-gradient(color-mix(in srgb, var(--gold) 20%, transparent) 0 7deg, transparent 7deg 20deg);
+                        -webkit-mask-image:radial-gradient(closest-side, #000, transparent 58%); mask-image:radial-gradient(closest-side, #000, transparent 58%);
+                        animation:rays 80s linear infinite; }
+  [data-theme^="contrast"] #day-podium::before { display:none; }
+  @keyframes rays { to { transform:rotate(360deg); } }
+  .podium { position:absolute; left:50%; bottom:0; transform:translateX(-50%); display:flex; align-items:flex-end; gap:1.5vw; }
+  .podium .step { width:22vw; display:flex; flex-direction:column; align-items:center; }
+  .podium .car { width:17vw; }
+  .podium .car svg { display:block; width:100%; height:auto; overflow:visible; filter:drop-shadow(0 .7vw .5vw rgba(0, 0, 0, .35)); }
+  .podium .plate { margin:.4vw 0 .6vw; padding:.3vw 1.2vw; border-radius:99px; border:.25vw solid #1b1b1b; background:var(--panel-hi);
+                   font-size:2vw; font-weight:800; white-space:nowrap; box-shadow:0 .35vw 0 #1b1b1b; }
+  .podium .block { width:100%; display:grid; place-items:start center; padding-top:.6vw; border:.3vw solid #1b1b1b; border-bottom:0;
+                   border-radius:1.2vw 1.2vw 0 0; font-size:6vw; font-weight:900; font-style:italic; color:#fff; -webkit-text-stroke:.12vw #1b1b1b;
+                   transform-origin:bottom; box-shadow:inset 0 .6vw 0 rgba(255,255,255,.4); }
+  .podium .p1 .block { height:17vw; background:linear-gradient(180deg, #fde047, #eab308); }
+  .podium .p2 .block { height:12vw; background:linear-gradient(180deg, #e5e7eb, #9ca3af); }
+  .podium .p3 .block { height:9vw; background:linear-gradient(180deg, #fdba74, #c2410c); }
+  .podium .trophy { font-size:6vw; line-height:1; margin-bottom:-.5vw; }
+  .confetti { position:absolute; top:-3vw; width:1vw; height:1.6vw; border-radius:.2vw; }
+  /* Training board on the monitor: no links to click on a TV. */
+  section[hidden] { display:none; }
+  /* New leader toast: big enough to read across the pits. */
+  main.monitor ~ .lead-toast { top:1.6vw; gap:1.6vw; padding:1.1vw 3vw 1.1vw 2vw; border-radius:1.8vw; border-width:.25vw; }
+  main.monitor ~ .lead-toast .crown { font-size:5vw; }
+  main.monitor ~ .lead-toast .kicker { font-size:1.3vw; font-style:italic; }
+  main.monitor ~ .lead-toast .who { font-size:4.4vw; font-weight:800; }
+  main.monitor ~ .lead-toast .detail { font-size:1.8vw; }
+  /* Footer bar: sound buttons, legend and exit side by side, so they never overlap each other or the board. */
+  .mon-foot { position:fixed; z-index:10; left:0; right:0; bottom:0; display:flex; align-items:center; gap:1vw; padding:.3vw .8vw;
+              background:var(--bg); border-top:1px solid var(--line-soft); font-size:max(.9vw, 11px); }
+  .mon-sounds { display:flex; gap:.4vw; flex:none; }
+  .mon-sounds .btn { font-size:inherit; padding:.2vw .6vw; opacity:.6; }
+  .mon-sounds .btn.sound-on { opacity:1; }
+  .mon-sounds .btn[hidden] { display:none; }
+  .legend { flex:1; min-width:0; display:flex; justify-content:center; gap:2vw; color:var(--muted); font-size:max(1vw, 12px); font-weight:500;
+            white-space:nowrap; overflow:hidden; }
+  .legend span { display:inline-flex; align-items:center; gap:.5vw; }
+  .legend i { width:.85vw; height:.85vw; border-radius:.22vw; background:currentColor; }
+  [data-view="day"] .legend { visibility:hidden; }  /* no lap colours on the day's ranking and podium */
+  .exit { flex:none; opacity:.4; }
+</style>
+{% endblock %}
+{% block nav %}{% endblock %}
+{% block main_class %}monitor{% endblock %}
+{% block content %}
+<header class="mon-head" id="mon-head">
+  <img class="track-logo" id="track-logo" alt="" hidden>
+  <div class="mon-titles">
+    <h1 id="mon-title">Monitor</h1>
+    <div class="mon-sub"><span class="chip" id="mon-chip"></span><span class="rule" id="mon-rule"></span></div>
+  </div>
+  <div class="mon-slashes" aria-hidden="true"></div>
+  <div class="clock" id="mon-clock" hidden>
+    <div id="clock-label">Remaining</div>
+    <div id="clock">--:--</div>
+  </div>
+  <div class="mon-progress" aria-hidden="true"><i id="mon-progress"></i></div>
+</header>
+<div id="hint" class="sound-hint">🔊 Click anywhere to turn the voice back on.</div>
+<section id="race-view" hidden>
+  <div id="banner" class="banner ready">Loading…</div>
+  <table id="board" class="live-board"><thead></thead><tbody></tbody></table>
+</section>
+<section id="day-view" hidden>
+  <div id="day-ranking">
+    <table id="day-table" class="live-board"><thead></thead>
+      <tbody></tbody></table>
+  </div>
+  <div id="day-podium" hidden><div class="podium"></div></div>
+</section>
+<section id="training-view" hidden>
+  <div id="announce"></div>
+  <table id="drivers" class="live-board">
+    <thead><tr><th></th><th>Driver</th><th></th><th class="num">Current lap</th><th class="num">Best lap</th><th class="num">Last lap</th><th class="num">Laps</th></tr></thead>
+    <tbody><tr><td class="empty" colspan="7">Loading…</td></tr></tbody>
+  </table>
+</section>
+<footer class="mon-foot">
+  <div class="mon-sounds">
+    <button class="btn sound" data-opt="beep" data-mode="training" type="button" title="Beep on every passing" hidden>🔔 Beep</button>
+    <button class="btn sound" data-opt="laps" data-mode="training" type="button" title="Say the driver name and lap time on every lap" hidden>🗣 Lap times</button>
+    <button class="btn sound" data-opt="fastest" data-mode="training" type="button" title="Announce each new fastest lap" hidden>🟣 Fastest lap</button>
+  </div>
+  <div class="legend"><span><i class="sb"></i>Fastest lap of the session</span><span><i class="pb"></i>Personal best</span></div>
+  <a class="exit" href="{% url 'dashboard' %}">exit</a>
+</footer>
+{% endblock %}
+{% block scripts %}
+{% include "race/_sound.html" %}
+{% include "race/_live.html" %}
+{% include "race/_training.html" %}
+{% include "race/_season.html" %}
+<script>
+  const $ = id => document.getElementById(id);
+  // The start countdown and the race announcements are always on (no buttons); the buttons are the training sounds.
+  const SAY_ON = {laps: "Lap times on", fastest: "Fastest lap announcements on"};
+  const sound = Sound.options("monitorSound", {countdown: true, race: true, beep: false, laps: false, fastest: false},
+    [...document.querySelectorAll(".btn.sound")], opt => (opt === "beep" ? Sound.beep() : Sound.say(SAY_ON[opt])), "training");
+  Object.assign(sound, {countdown: true, race: true});
+  Sound.offerUnlock($("hint"));
+
+  // What to show comes from the server every second: a race ({id, name, rule, …}) or none (training). The boards
+  // switch in place, without reloading (a reload would silence the voice until the next click).
+  let target;  // undefined until the first answer; null: training
+  // The phase of what is shown: the chip under the title, and the colour of the header bar (--phase).
+  const PHASES = {training: "Free practice", next: "Up next", starting: "Starting", live: "Live", finish: "Finish", results: "Results",
+                  final: "Final results"};
+  function setPhase(phase) {
+    if ($("mon-head").dataset.phase === phase) return;
+    $("mon-head").dataset.phase = phase;
+    $("mon-chip").textContent = PHASES[phase] ?? "";
+  }
+  const racePhase = data => (data.state === "running" ? (data.flag ? "finish" : "live") : data.state === "scheduled" ? "starting"
+    : data.state === "finished" ? "results" : "next");
+  const refreshRace = startLive(() => target?.live_url, {
+    clock: $("clock"), clockLabel: $("clock-label"), clockBox: $("mon-clock"), progress: $("mon-progress"),
+    banner: $("banner"), table: $("board"), fun: true, numbers: false, colors: true, marshals: true,
+    onData: data => { if (data.id === target?.id) setPhase(racePhase(data)); },  // not a late answer about the race before
+  });
+  let sessionSince = "";
+  startTraining({
+    url: "{% url 'training_live' %}", opts: sound, table: $("drivers"), announce: $("announce"),
+    assignUrl: "{% url 'competitor_new' %}?transponder=", numbers: false, colors: true, active: () => target === null && !day,
+    onData: data => { sessionSince = data.session_started; },
+    onCrowd: text => { $("mon-rule").textContent = `Session since ${sessionSince} · ${text || "every driver of the session"}`; },
+  });
+
+  // `target` is the race shown; `day` the finished race day shown (ranking and podium in turn); both null: training.
+  let day = null;
+  function show(race, finished) {
+    const key = race ? `race-${race.id}` : finished ? `day-${finished.id}` : "training";
+    const was = target === undefined ? null : target ? `race-${target.id}` : day ? `day-${day.id}` : "training";
+    if (key === was && finished && finished.screen !== day?.screen) {  // podium or standings forced, or released
+      day = finished;
+      dayCycle(day.id);
+      return;
+    }
+    if (key === was) {
+      // The same race, possibly edited meanwhile (name, duration, laps): keep its header up to date.
+      if (race && !swap?.standings && (race.name !== target.name || race.rule !== target.rule)) {
+        $("mon-title").textContent = race.name;
+        $("mon-rule").textContent = race.rule;
+        document.title = `${race.name} – Monitor`;
+        fitted = "";
+      }
+      if (race) target = race;
+      return;
+    }
+    target = race;
+    day = race ? null : finished;
+    const mode = race ? "race" : day ? "day" : "training";
+    $("race-view").hidden = mode !== "race";
+    $("day-view").hidden = mode !== "day";
+    $("training-view").hidden = mode !== "training";
+    $("mon-clock").hidden = mode !== "race";
+    $("mon-clock").classList.remove("last-minute");
+    for (const b of document.querySelectorAll("[data-mode]")) b.hidden = b.dataset.mode !== mode;
+    document.body.dataset.view = mode;
+    headline(race ? race.name : day ? day.name : "Training", race ? race.rule : day ? day.date : "");
+    setPhase(race ? "" : day ? "final" : "training");  // a race's phase comes with its first data
+    $("mon-progress").dataset.p = "";
+    $("mon-progress").style.setProperty("--p", day ? 1 : 0);
+    document.querySelector(".exit").href = race ? race.detail_url : day ? day.detail_url : "{% url 'training' %}";
+    document.title = `${race ? race.name : day ? day.name : "Training"} – Monitor`;
+    Sound.setScope(race ? race.scope : "training");
+    fitted = "";
+    if (race) refreshRace();
+    if (day) dayCycle(day.id); else stopDay();
+  }
+  // After an update (a restart with changed pages), reload to get the new page, but never once a race's start is set
+  // (its countdown, the race, its results): then it waits for a race only planned (up next), or none. The voice asks
+  // for one click again after the reload.
+  let page = null;
+  poll("{% url 'monitor_now' %}", data => {
+    page ??= data.page;
+    if (data.page !== page && (!data.race || data.race.reload_ok)) { location.reload(); return; }
+    const logo = $("track-logo"), src = data.track.logo || "";
+    if ((logo.getAttribute("src") || "") !== src) { logo.hidden = !src; if (src) logo.src = src; else logo.removeAttribute("src"); logo.alt = data.track.name; }
+    Season.set(data.theme);
+    show(data.race, data.day);
+    syncSwap(data.race);
+  });
+  function headline(title, rule) {
+    $("mon-head").classList.remove("swap");
+    void $("mon-head").offsetWidth;  // the slide-in starts again
+    $("mon-head").classList.add("swap");
+    $("mon-title").textContent = title;
+    $("mon-rule").textContent = rule;
+  }
+
+  // ---- A race-day final that has ended (several finals on the day): its results and the finals standings in turn ----
+  const SWAP_MS = 30_000;  // each screen at least this long (the standings longer while they scroll)
+  let swap = null;  // {id, standings, timer} while the final shown alternates with the standings
+  function syncSwap(race) {
+    const id = race?.standings_url ? race.id : null;
+    if ((swap?.id ?? null) === id) return;
+    if (swap) {
+      clearTimeout(swap.timer);
+      if (swap.standings && target?.id === swap.id) showFinal(swap.id);  // the same race, no longer an ended final (reset)
+      swap = null;  // another race or none: `show` has switched the screen already
+    }
+    if (id !== null) swap = {id, standings: false, timer: setTimeout(() => showStandings(id), SWAP_MS)};
+  }
+  async function showStandings(id) {
+    let data = null;
+    try { data = await (await fetch(target.standings_url, {cache: "no-store"})).json(); } catch { /* the final stays up */ }
+    if (swap?.id !== id) return;  // switched away meanwhile
+    if (!data) { swap.timer = setTimeout(() => showStandings(id), SWAP_MS); return; }
+    swap.standings = true;
+    $("race-view").hidden = $("mon-clock").hidden = true;
+    $("day-view").hidden = false;
+    document.body.dataset.view = "day";
+    headline("Finals standings", `after ${target.name}`);
+    swap.timer = setTimeout(() => showFinal(id), Math.max(SWAP_MS, showRanking(data)));
+  }
+  function showFinal(id) {
+    if (swap?.id !== id) return;
+    stopDay();
+    swap.standings = false;
+    $("day-view").hidden = true;
+    $("race-view").hidden = $("mon-clock").hidden = false;
+    document.body.dataset.view = "race";
+    headline(target.name, target.rule);
+    fitted = "";
+    swap.timer = setTimeout(() => showStandings(id), SWAP_MS);
+  }
+
+  // ---- Finished race day: scrolling ranking, then the podium, in turn ----
+  let dayTimer = null, dayAnimations = [];
+  function stopDay() {
+    clearTimeout(dayTimer);
+    dayAnimations.forEach(a => a.cancel());
+    dayAnimations = [];
+    $("day-podium").querySelectorAll(".confetti").forEach(c => c.remove());
+  }
+  async function dayCycle(id) {
+    stopDay();
+    let data;
+    try { data = await (await fetch(day.url, {cache: "no-store"})).json(); } catch { dayTimer = setTimeout(() => dayCycle(id), 5000); return; }
+    if (day?.id !== id) return;  // switched away meanwhile
+    if (day.screen === "podium") { showPodium(data.rows.slice(0, 3)); return; }  // forced (prize giving) until released
+    const ms = showRanking(data);
+    if (day.screen === "standings") { dayTimer = setTimeout(() => day?.id === id && dayCycle(id), ms); return; }  // again, fresh
+    dayTimer = setTimeout(() => {
+      if (day?.id !== id) return;
+      showPodium(data.rows.slice(0, 3));
+      dayTimer = setTimeout(() => day?.id === id && dayCycle(id), PODIUM_MS);
+    }, ms);
+  }
+  const PODIUM_MS = 16_000;
+  // A day screen (each at the top of its section) fills the room down to the footer bar, whatever is above it
+  // (the section's offsetTop: the place it settles at, also while it is still sliding in).
+  const sizeDay = box => { box.style.height = `${foot.getBoundingClientRect().top - $("day-view").offsetTop}px`; };
+  // The whole ranking, with each round's points (and place; the rounds left out of the total dimmed): it scrolls down
+  // slowly when it does not fit, with a pause at the top and the bottom. Returns how long this screen stays.
+  const roundCell = c => (!c ? '<td class="num round"><span class="muted">–</span></td>'
+    : `<td class="num round${c.dropped ? " dropped" : ""}">${c.points}<small>${c.place === null ? "DNS" : `${c.note ? esc(c.note) + " " : ""}P${c.place}`}</small></td>`);
+  function showRanking({rows, columns}) {
+    $("day-podium").hidden = true;
+    $("day-ranking").hidden = false;
+    sizeDay($("day-ranking"));
+    const several = rows.some(r => r.final);
+    $("day-table").tHead.innerHTML = `<tr><th>Pos</th><th></th><th>Name</th><th></th>${columns.map(c => `<th class="num">${esc(c)}</th>`).join("")}
+        <th class="num">Points</th></tr>`;
+    $("day-table").tBodies[0].innerHTML = rows.map(r => `<tr class="${r.final ? "final-" + esc(r.final) : ""}">
+        <td><span class="pos-badge ${r.position <= 3 ? "p" + r.position : ""}">${r.position}</span></td>
+        <td>${several && r.final ? `<span class="final-badge">${esc(r.final)}</span>` : ""}</td>
+        <td class="name">${esc(r.name)}</td><td class="brand">${driverMarks(r, true)}</td>
+        ${r.rounds.map(roundCell).join("")}
+        <td class="num">${r.points ?? "–"}</td></tr>`).join("")
+      || `<tr><td colspan="${5 + columns.length}" class="muted">No results.</td></tr>`;
+    const table = $("day-table"), overflow = table.offsetHeight - $("day-ranking").clientHeight;
+    if (overflow <= 0) return 15_000;
+    const rowHeight = table.offsetHeight / Math.max(1, rows.length), scrollMs = overflow / rowHeight * 1500;
+    const total = 4000 + scrollMs + 4000;
+    dayAnimations.push(table.animate([{transform: "translateY(0)"}, {transform: "translateY(0)", offset: 4000 / total},
+      {transform: `translateY(-${overflow}px)`, offset: (4000 + scrollMs) / total}, {transform: `translateY(-${overflow}px)`}],
+      {duration: total, easing: "linear", fill: "both"}));
+    return total;
+  }
+  // Virtual podium: the blocks rise (3rd, 2nd, 1st), the cartoon buggies drive onto them, a trophy for the winner,
+  // confetti all along.
+  function showPodium(top) {
+    $("day-ranking").hidden = true;
+    const podium = $("day-podium");
+    podium.hidden = false;
+    sizeDay(podium);
+    const step = (r, place) => r ? `<div class="step p${place}">${place === 1 ? '<div class="trophy">🏆</div>' : ""}
+        <div class="car">${Fx.buggy(r, {left: place === 3})}</div>
+        <div class="plate">${esc(r.name)}${driverMarks(r)}</div>
+        <div class="block">${place}</div></div>` : `<div class="step p${place}"></div>`;
+    const box = podium.querySelector(".podium");
+    box.innerHTML = step(top[1], 2) + step(top[0], 1) + step(top[2], 3);
+    const pop = (el, delay) => dayAnimations.push(el.animate([{transform: "scale(0)", opacity: 0}, {transform: "scale(1.15)", opacity: 1, offset: .7},
+      {transform: "scale(1)", opacity: 1}], {duration: 500, delay, fill: "both", easing: "ease-out"}));
+    [[3, 0], [2, 700], [1, 1400]].forEach(([place, delay]) => {
+      const s = box.querySelector(`.p${place}`);
+      if (!s?.querySelector(".block")) return;
+      dayAnimations.push(s.querySelector(".block").animate([{transform: "scaleY(0)"}, {transform: "scaleY(1)"}],
+        {duration: 600, delay, fill: "both", easing: "cubic-bezier(.3, 1.4, .5, 1)"}));
+      const from = place === 3 ? 70 : -70;  // 3rd drives in from the right, 1st and 2nd from the left
+      const car = s.querySelector(".car");
+      dayAnimations.push(car.animate([{transform: `translateX(${from}vw)`}, {transform: "translateX(0)", offset: .85},
+        {transform: "translateX(0) translateY(-1.2vw)", offset: .93}, {transform: "translateX(0)"}],
+        {duration: 1500, delay: delay + 500, fill: "both", easing: "cubic-bezier(.2, .7, .3, 1)"}));
+      pop(s.querySelector(".plate"), delay + 1800);
+    });
+    const trophy = box.querySelector(".trophy");
+    if (trophy) {
+      pop(trophy, 3400);
+      dayAnimations.push(trophy.animate([{transform: "rotate(-8deg)"}, {transform: "rotate(8deg)"}],
+        {duration: 600, delay: 3900, iterations: Infinity, direction: "alternate", easing: "ease-in-out"}));
+    }
+    const colours = Season.confetti() ?? ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7", "#ec4899"];
+    for (let i = 0; i < 70; i++) {
+      const c = Object.assign(document.createElement("div"), {className: "confetti"});
+      c.style.left = `${Math.random() * 100}%`;
+      c.style.background = colours[i % colours.length];
+      podium.append(c);
+      dayAnimations.push(c.animate([{transform: "translateY(0) rotate(0)"}, {transform: `translateY(${70 + Math.random() * 20}vh) translateX(${(Math.random() - .5) * 12}vw) rotate(${360 + Math.random() * 720}deg)`}],
+        {duration: 3500 + Math.random() * 3000, delay: 3200 + Math.random() * 6000, iterations: Infinity, easing: "linear"}));
+    }
+  }
+
+  // Rows as large as possible with every driver above the footer bar, for any number of drivers and any screen
+  // height (full screen or not): the race board's row size (at most 2.1vw), the training board's scale (at most 1).
+  // Refitted when the rows, the window or the space above change.
+  const foot = document.querySelector(".mon-foot");
+  let fitted = "";
+  function fit() {
+    if (target === undefined || day || swap?.standings) return;  // the day screens size themselves
+    const training = target === null, table = training ? $("drivers") : $("board"), body = table.tBodies[0], rows = body.rows.length;
+    const key = `${training}|${rows}|${innerWidth}x${innerHeight}|${Math.round(body.getBoundingClientRect().top)}`;
+    if (!rows || key === fitted) return;
+    const [prop, start, floor, unit] = training ? ["--t-scale", 1, 0.3, ""] : ["--row-font", innerWidth * 0.021, 11, "px"];
+    const holder = training ? $("training-view") : table;
+    let size = start;
+    for (let pass = 0; pass < 4; pass++) {
+      holder.style.setProperty(prop, `${size.toFixed(3)}${unit}`);
+      const box = body.getBoundingClientRect(), room = foot.getBoundingClientRect().top - box.top - 4;
+      if (box.height <= room) break;
+      size = Math.max(floor, size * room / box.height * 0.995);
+    }
+    fitted = `${training}|${rows}|${innerWidth}x${innerHeight}|${Math.round(body.getBoundingClientRect().top)}`;
+  }
+  setInterval(fit, 500);
+  addEventListener("resize", fit);
+  document.fonts.ready.then(() => { fitted = ""; });  // the typeface arrived: the rows changed size
+</script>
+{% endblock %}

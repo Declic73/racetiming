@@ -1,0 +1,616 @@
+<style>
+  /* Fun effects over the race board (Fx below): cartoon RC buggies crossing the screen. */
+  .fx-layer { position:fixed; inset:0; pointer-events:none; z-index:60; overflow:hidden; }
+  .fx { position:absolute; left:0; right:0; top:38%; height:24vw; }
+  .fx .car { position:absolute; left:0; bottom:0; width:16vw; will-change:transform; }
+  .fx .car.far { bottom:5.5vw; width:13vw; z-index:0; filter:saturate(.85); }  /* overtake: the car being passed, far lane */
+  .fx .car.near { z-index:1; }
+  .fx .car.far .tag { top:auto; bottom:100%; margin:0 0 .3vw; }
+  .fx .car svg { display:block; width:100%; height:auto; overflow:visible; filter:drop-shadow(0 .7vw .5vw rgba(0, 0, 0, .35)); }
+  .fx .wheel { transform-box:fill-box; transform-origin:center; animation:fx-spin .22s linear infinite; }
+  .fx.slow .wheel { animation-duration:1.4s; }
+  .fx .tag { position:absolute; left:50%; top:100%; transform:translateX(-50%); margin-top:.3vw; white-space:nowrap; font-size:1.5vw;
+             font-weight:900; color:#fff; background:var(--tag, #333); padding:.15vw .8vw; border-radius:99px; border:.2vw solid #1b1b1b; }
+  .fx .sign { position:absolute; left:50%; top:0; transform:translateX(-50%); white-space:nowrap; text-align:center; font-weight:900;
+              font-size:3.4vw; line-height:1.05; color:#fff; padding:.6vw 2vw .8vw; border-radius:1.6vw; border:.3vw solid #1b1b1b;
+              background:var(--sign); box-shadow:0 .5vw 0 #1b1b1b; -webkit-text-stroke:.08vw #1b1b1b; }
+  .fx .sign small { display:block; font-size:1.4vw; letter-spacing:.2em; text-transform:uppercase; -webkit-text-stroke:0; opacity:.9; }
+  .fx.fastest { --sign:linear-gradient(135deg, #8b5cf6, #c026d3); }
+  .fx.slowest { --sign:linear-gradient(135deg, #64748b, #a16207); }
+  .fx.overtake { --sign:linear-gradient(135deg, #f97316, #e11d48); }
+  .fx .puff { position:absolute; width:2.4vw; height:2.4vw; border-radius:50%; background:rgba(120, 120, 120, .55); left:-1vw; bottom:4vw; }
+  /* Marshals to your positions (5 to 3 minutes before a start, the monitor): a walking safety vest. */
+  .fx.marshal { --sign:linear-gradient(135deg, #facc15, #f97316); }
+  .fx.marshal .sign { color:#1b1b1b; -webkit-text-stroke:0; }
+  .fx .vest { width:11vw; bottom:-2vw; }
+  .fx .leg { transform-box:fill-box; transform-origin:50% 0; animation:fx-step .45s ease-in-out infinite alternate; }
+  .fx .leg.back { animation-delay:-.45s; }
+  @keyframes fx-step { from { transform:rotate(22deg); } to { transform:rotate(-22deg); } }
+  @keyframes fx-spin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .fx-layer { display:none; } }
+  /* A driver who has not crossed the line for 5 minimum laps during a race: dimmed, "stopped?" (a hint only). */
+  .live-board tr.stalled td { opacity:.45; }
+  .live-board .stopped { color:var(--warn); font-weight:800; font-size:.8em; text-transform:uppercase; letter-spacing:.04em; }
+  .live-board .status { font-weight:800; letter-spacing:.04em; }
+</style>
+<script>
+// Live board shared by the race page and the monitor screen.
+const KIND = {start: "start", double: "ignored (too fast)", after_finish: "after finish", unknown: "not in race"};
+
+// ---- Fun effects: cartoon RC buggies for a fastest lap, a slowest lap and an overtake ----
+// One effect at a time; overtakes are dropped while others wait. Each driver has their own car colour.
+const Fx = (() => {
+  const layer = Object.assign(document.createElement("div"), {className: "fx-layer"});
+  document.body.append(layer);  // this script is included in the page body
+  const queue = [], OVERTAKE_GAP_MS = 10_000;
+  let busy = false, lastOvertake = -Infinity;
+  const hue = driverHue;
+  // Side view, facing right (or left): knobby wheels, rear wing, a cartoon eye on the canopy, the number on the side.
+  const buggy = (s, {left = false} = {}) => {
+    const h = hue(s.transponder), body = `hsl(${h} 85% 55%)`, dark = `hsl(${h} 70% 35%)`;
+    const wheel = (x, y, r) => `<g class="wheel"><circle cx="${x}" cy="${y}" r="${r}" fill="#2b2b2b" stroke="#111" stroke-width="3"/>
+      <circle cx="${x}" cy="${y}" r="${r - 3}" fill="none" stroke="#5a5a5a" stroke-width="6" stroke-dasharray="5 5"/>
+      <circle cx="${x}" cy="${y}" r="${r * 0.38}" fill="#e5e5e5" stroke="#111" stroke-width="2.5"/>
+      <path d="M${x - r * 0.38} ${y}h${r * 0.76}" stroke="#111" stroke-width="2.5"/></g>`;
+    return `<svg viewBox="0 0 220 120" aria-hidden="true"><g ${left ? 'transform="translate(220 0) scale(-1 1)"' : ""}>
+      <g stroke="currentColor" stroke-width="5" stroke-linecap="round" opacity=".45" class="lines">
+        <path d="M-40 52h34M-30 68h28M-46 84h30"/></g>
+      <path d="M40 20 L86 15 L89 27 L43 33 Z" fill="${dark}" stroke="#1b1b1b" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M60 31 L64 58 M74 29 L77 58" stroke="#1b1b1b" stroke-width="4.5" stroke-linecap="round"/>
+      <path d="M36 72 C38 54 66 49 94 50 L150 52 C178 54 197 63 206 75 L201 86 L42 88 Z" fill="${body}" stroke="#1b1b1b"
+            stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M150 58 C172 60 188 66 198 75" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".55"/>
+      <path d="M100 53 C107 34 142 30 157 53 Z" fill="#cfe9ff" stroke="#1b1b1b" stroke-width="3" stroke-linejoin="round"/>
+      <ellipse cx="137" cy="44" rx="7.5" ry="8.5" fill="#fff" stroke="#1b1b1b" stroke-width="2"/>
+      <circle cx="140" cy="45" r="3.8" fill="#1b1b1b"/><circle cx="141.5" cy="43.3" r="1.2" fill="#fff"/>
+      <rect x="88" y="62" width="46" height="20" rx="6" fill="#fff" stroke="#1b1b1b" stroke-width="2.5"/>
+      ${wheel(62, 90, 24)}${wheel(178, 92, 20)}</g>
+      <text x="${left ? 109 : 111}" y="78" font-size="16" font-weight="900" text-anchor="middle" font-family="system-ui, sans-serif"
+            fill="#1b1b1b">${esc(s.number || "")}</text>
+    </svg>`;
+  };
+  const sign = (kicker, text) => `<div class="sign"><small>${esc(kicker)}</small>${esc(text)}</div>`;
+  // A hi-vis safety vest on legs, front view: V-neck, reflective bands round the body and over the shoulders.
+  const VEST_BODY = "M80 18 L100 92 L120 18 L146 18 C150 44 159 60 169 70 L170 198 Q100 210 30 198 L31 70 C41 60 50 44 54 18 Z";
+  // A leg and its shoe, on a light outline: they show on the dark themes too.
+  const leg = x => `<path d="M${x} 196 L${x} 232" stroke="#f4f4f5" stroke-width="14"/><ellipse cx="${x + 7}" cy="236" rx="14" ry="8" fill="#f4f4f5" stroke="none"/>
+        <path d="M${x} 196 L${x} 232"/><ellipse cx="${x + 7}" cy="236" rx="12" ry="6" stroke-width="2"/>`;
+  const vest = () => `<svg viewBox="0 0 200 250" aria-hidden="true">
+      <defs><clipPath id="fx-vest-clip"><path d="${VEST_BODY}"/></clipPath></defs>
+      <g stroke="#1b1b1b" stroke-width="9" stroke-linecap="round" fill="#1b1b1b">
+        <g class="leg back">${leg(118)}</g><g class="leg">${leg(82)}</g></g>
+      <path d="${VEST_BODY}" fill="#e6f51a" stroke="#1b1b1b" stroke-width="4" stroke-linejoin="round"/>
+      <g clip-path="url(#fx-vest-clip)" fill="#cfd6db" stroke="#8a9399" stroke-width="2">
+        <rect x="58" y="10" width="13" height="128"/><rect x="129" y="10" width="13" height="128"/>
+        <rect x="20" y="128" width="160" height="17"/><rect x="20" y="164" width="160" height="17"/></g>
+      <g clip-path="url(#fx-vest-clip)" stroke="#fff" stroke-width="2.5" opacity=".9">
+        <path d="M20 132h160M20 168h160"/></g>
+      <path d="M100 92 V204" stroke="#9aa30f" stroke-width="3" stroke-dasharray="4 3"/>
+      <text x="100" y="178" font-size="15" font-weight="900" text-anchor="middle" font-family="system-ui, sans-serif"
+            fill="#1b1b1b" letter-spacing="1">MARSHAL</text>
+      <path d="${VEST_BODY}" fill="none" stroke="#1b1b1b" stroke-width="4" stroke-linejoin="round"/>
+    </svg>`;
+
+  function run(job) {
+    if (busy) {
+      if (job.optional && queue.length >= 1) return;  // overtakes only when nothing waits
+      if (queue.length < 4) queue.push(job);
+      return;
+    }
+    busy = true;
+    const box = Object.assign(document.createElement("div"), {className: `fx ${job.kind}`});
+    box.innerHTML = job.html;
+    layer.append(box);
+    const animations = job.play(box);
+    Promise.all(animations.map(a => a.finished)).catch(() => {}).finally(() => {
+      box.remove();
+      busy = false;
+      if (queue.length) run(queue.shift());
+    });
+  }
+  const across = (el, from, to, duration, easing = "linear") =>
+    el.animate([{transform: `translateX(${from}vw)`}, {transform: `translateX(${to}vw)`}], {duration, easing, fill: "both"});
+  const popSign = (box, duration) => box.querySelector(".sign").animate(
+    [{opacity: 0, transform: "translateX(-50%) scale(.6)"}, {opacity: 1, transform: "translateX(-50%) scale(1.08)", offset: .12},
+     {opacity: 1, transform: "translateX(-50%) scale(1)", offset: .2}, {opacity: 1, offset: .85}, {opacity: 0}], {duration, fill: "both"});
+  const bounce = (car, height, period) => car.querySelector("svg").animate(
+    [{transform: "translateY(0)"}, {transform: `translateY(-${height}vw) rotate(-2deg)`}, {transform: "translateY(0)"}],
+    {duration: period, iterations: Infinity});
+
+  return {
+    buggy,  // also drawn on the monitor's podium
+    hue,
+    // Marshals to your positions: a safety vest walking across the screen again and again, under a sign, until the
+    // returned function removes it. Outside the queue: nothing else plays before a start.
+    marshals() {
+      const box = Object.assign(document.createElement("div"), {className: "fx marshal"});
+      box.innerHTML = sign("🦺 Marshals", "To your positions") + `<div class="car vest">${vest()}</div>`;
+      layer.append(box);
+      const walker = box.querySelector(".vest");
+      walker.animate([{transform: "translateX(-20vw)"}, {transform: "translateX(112vw)"}], {duration: 9000, iterations: Infinity});
+      walker.querySelector("svg").animate([{transform: "translateY(0) rotate(-3deg)"}, {transform: "translateY(-.6vw) rotate(3deg)"},
+                                           {transform: "translateY(0) rotate(-3deg)"}], {duration: 900, iterations: Infinity});
+      box.querySelector(".sign").animate([{opacity: 0, transform: "translateX(-50%) scale(.6)"},
+                                          {opacity: 1, transform: "translateX(-50%) scale(1)"}], {duration: 400, fill: "both"});
+      return () => box.remove();
+    },
+    fastest(s, ms) {
+      run({kind: "fastest", html: sign("⚡ Fastest lap", `${s.name} · ${fmtTime(ms)}`) + `<div class="car">${buggy(s)}</div>`,
+        play: box => {
+          const car = box.querySelector(".car");
+          bounce(car, 0.6, 260);
+          return [across(car, -30, 115, 1900, "cubic-bezier(.5, 0, .3, 1)"), popSign(box, 2600)];
+        }});
+    },
+    slowest(s, ms) {
+      run({kind: "slowest slow", html: sign("🐢 Slowest lap", `${s.name} · ${fmtTime(ms)}`) + `<div class="car">${buggy(s)}</div>`,
+        play: box => {
+          const car = box.querySelector(".car");
+          car.querySelector(".lines").remove();
+          car.querySelector("svg").animate([{transform: "rotate(0)"}, {transform: "rotate(4deg) translateY(-.4vw)"}, {transform: "rotate(-3deg)"},
+                                            {transform: "rotate(0)"}], {duration: 700, iterations: Infinity});
+          for (let i = 0; i < 4; i++) {  // smoke from the engine
+            const puff = Object.assign(document.createElement("div"), {className: "puff"});
+            car.append(puff);
+            puff.animate([{opacity: .8, transform: "translate(0, 0) scale(.5)"}, {opacity: 0, transform: "translate(-5vw, -6vw) scale(2.2)"}],
+              {duration: 1400, delay: i * 350, iterations: Infinity});
+          }
+          return [across(car, -20, 105, 4600, "cubic-bezier(.3, .1, .7, .9)"), popSign(box, 4600)];
+        }});
+    },
+    overtake(a, b, position) {
+      if (performance.now() - lastOvertake < OVERTAKE_GAP_MS) return;  // not a stream of them in a close field
+      lastOvertake = performance.now();
+      run({kind: "overtake", optional: true,
+        html: sign("Overtake!", `${a.name} passes ${b.name} · P${position}`)
+          + `<div class="car far slower">${buggy(b)}<span class="tag" style="--tag:hsl(${hue(b.transponder)} 60% 35%)">${esc(b.name)}</span></div>`
+          + `<div class="car near faster">${buggy(a)}<span class="tag" style="--tag:hsl(${hue(a.transponder)} 60% 35%)">${esc(a.name)}</span></div>`,
+        play: box => {
+          const slower = box.querySelector(".slower"), faster = box.querySelector(".faster");
+          bounce(slower, 0.4, 320);
+          bounce(faster, 0.7, 240);
+          return [across(slower, -18, 108, 3400), across(faster, -40, 125, 3400, "cubic-bezier(.6, 0, .4, 1)"), popSign(box, 3400)];
+        }});
+    },
+  };
+})();
+
+// Spoken calls before a scheduled start: [ms before, time said on its own, short ("5 minutes") or null, message after
+// it, ms before the start until which a late message is still said]. Speech starts a moment
+// after it is asked, hence the lead. A start set (or first seen) further ahead is announced with its time. At 5
+// minutes drivers and marshals are called, at 3 the track opens.
+const POSITIONS_MS = 300_000, TRACK_OPEN_MS = 180_000;
+const POSITIONS = "Drivers and marshals to your positions.", TRACK_OPEN = "Track is open.";
+const COUNTDOWN_CALLS = [[POSITIONS_MS, "5 minutes", POSITIONS, TRACK_OPEN_MS], [240_000, "4 minutes", "", 0],
+                         [TRACK_OPEN_MS, null, TRACK_OPEN, 30_000], [120_000, "2 minutes", "", 0], [60_000, "1 minute", "", 0],
+                         [30_000, "30 seconds", "", 0]];
+const ANNOUNCE_START_FROM_MS = 75_000;
+const SPEECH_LEAD_MS = 250;
+// Last 10 seconds: recorded clips on the audio clock, heard exactly when the timer shows 0:10 … 0:04; then silence
+// (no 3, 2, 1) and the horn at 0:00.
+const COUNTDOWN_CLIPS = [...Array.from({length: 7}, (_, i) => [`count-${10 - i}`, (10 - i) * 1000]), ["start-horn", 0]];
+// The leader: first in the standings with a lap (with a qualifying time in qualifying).
+const leaderOf = data => data.standings.find(s => (data.mode === "quali" ? s.quali_ms !== null : s.laps > 0));
+const NEW_LEADER_MS = 2800;  // celebration length
+
+function startLive(url, el) {
+  let last = null, sampledAt = 0, prevLaps = {}, lapAt = {};
+  // Fun effects (el.fun): the fastest and slowest lap so far (first laps of a race left out) and overtakes.
+  let fxPrev = null, fxBest = Infinity, fxSlow = {ms: 0, count: 0};
+  function fun(data) {
+    const was = fxPrev, quali = data.mode === "quali";
+    fxPrev = data;
+    const counts = s => quali ? s.laps >= 1 : s.laps >= 2;  // a race's first lap includes the start
+    if (!was || was.id !== data.id || was.start_time !== data.start_time) {  // seen for the first time: just learn
+      const known = data.standings.filter(s => counts(s) && s.last_ms !== null);
+      fxBest = Math.min(Infinity, ...known.map(s => s.best_ms));
+      fxSlow = {ms: Math.max(0, ...known.map(s => s.last_ms)), count: known.length};
+      return;
+    }
+    if (!el.fun || data.state !== "running") return;
+    const before = Object.fromEntries(was.standings.map(s => [s.transponder, s]));
+    for (const s of data.standings) {
+      const o = before[s.transponder];
+      if (!o || s.laps !== o.laps + 1 || !counts(s) || s.last_ms === null) continue;
+      if (s.last_ms < fxBest) {
+        if (fxBest !== Infinity) Fx.fastest(s, s.last_ms);
+        fxBest = s.last_ms;
+      }
+      if (!quali && s.last_ms > fxSlow.ms) {
+        if (fxSlow.count >= Math.max(4, data.standings.length)) Fx.slowest(s, s.last_ms);  // about a lap from everyone first
+        fxSlow.ms = s.last_ms;
+      }
+      fxSlow.count++;
+    }
+    if (quali) return;
+    // Overtakes: a driver (lap 2 on) now ahead of the one who was just in front; the lead has its own celebration.
+    const oldPos = Object.fromEntries(was.standings.filter(s => s.laps).map(s => [s.transponder, s.position]));
+    const newPos = Object.fromEntries(data.standings.filter(s => s.laps).map(s => [s.transponder, s.position]));
+    for (const s of data.standings) {
+      const from = oldPos[s.transponder], now = newPos[s.transponder];
+      if (!from || !now || now >= from || now === 1 || s.laps < 2) continue;
+      const passed = data.standings.filter(p => oldPos[p.transponder] < from && newPos[p.transponder] > now)
+        .sort((p, q) => oldPos[q.transponder] - oldPos[p.transponder])[0];
+      if (passed) Fx.overtake(s, passed, now);
+    }
+  }
+  // Start of the race on this page's clock (performance.now() ms), shared by the timer and the countdown sound.
+  // Each update estimates it from the middle of the request round trip; the estimate with the shortest round
+  // trip is kept, and a jump over 40 ms means the start really moved (rescheduled).
+  let startAt = null, startRtt = Infinity;
+
+  const live = () => last && (last.state === "running" || last.state === "scheduled");
+  const drift = () => (live() ? performance.now() - sampledAt : 0);
+  const elapsedNow = () => {  // < 0 before the start
+    if (!last || last.elapsed_ms === null) return null;
+    return startAt !== null ? performance.now() - startAt : last.elapsed_ms;
+  };
+  // Marshals' reminder (el.marshals: the monitor): from the "Drivers and marshals to your positions" call at 5
+  // minutes until the track opens at 3, the safety vest walks across the screen.
+  let stopMarshals = null;
+  if (el.marshals) bg.setInterval(() => {
+    const startsIn = last?.state === "scheduled" ? -(elapsedNow() ?? -Infinity) : Infinity;
+    const on = startsIn <= POSITIONS_MS && startsIn > TRACK_OPEN_MS;
+    if (on && !stopMarshals) stopMarshals = Fx.marshals();
+    else if (!on && stopMarshals) { stopMarshals(); stopMarshals = null; }
+  }, 250);
+
+  function sample(data, {sent, received}) {
+    sampledAt = (sent + received) / 2;
+    const rtt = received - sent;
+    if (data.elapsed_ms === null || !(data.state === "running" || data.state === "scheduled")) {
+      startAt = null; startRtt = Infinity;
+    } else {
+      const estimate = sampledAt - data.elapsed_ms;
+      if (startAt === null || Math.abs(estimate - startAt) > 40 || data.start_time !== last?.start_time) {
+        startAt = estimate; startRtt = rtt;
+      } else if (rtt < startRtt) {
+        startAt = estimate; startRtt = rtt;
+      }
+    }
+    last = data;
+  }
+
+  function tick() {
+    if (last) {
+      const elapsed = elapsedNow(), before = elapsed !== null && elapsed < 0;
+      let label, text;
+      if (elapsed === null) {
+        [label, text] = last.mode === "laps" ? ["Elapsed", "--:--"] : ["Remaining", fmtClock(last.duration_ms)];
+      } else if (before) {
+        [label, text] = ["Starts in", fmtClock(Math.ceil(-elapsed / 1000) * 1000)];
+      } else {
+        [label, text] = last.mode === "laps" ? ["Elapsed", fmtClock(elapsed)] : ["Remaining", fmtClock(Math.max(0, last.duration_ms - elapsed))];
+      }
+      el.clock.textContent = text;
+      el.clockLabel.textContent = label;
+      // Last minute of a time-limited session: the monitor's time box flashes red.
+      el.clockBox?.classList.toggle("last-minute", last.state === "running" && last.mode !== "laps" && elapsed !== null
+        && elapsed >= 0 && last.duration_ms - elapsed <= 60_000 && last.duration_ms - elapsed > 0);
+      // How far the session is (el.progress, the monitor's bar): the time gone, or the leader's laps in a laps race.
+      if (el.progress) {
+        const done = last.state === "finished" ? 1 : last.state !== "running" || elapsed === null ? 0
+          : last.mode === "laps" ? Math.max(0, ...last.standings.map(s => s.laps)) / last.target_laps : elapsed / last.duration_ms;
+        const p = Math.min(1, Math.max(0, done)).toFixed(3);
+        if (el.progress.dataset.p !== p) { el.progress.dataset.p = p; el.progress.style.setProperty("--p", p); }
+      }
+      for (const t of el.table.querySelectorAll(".tick")) t.textContent = fmtRun(Number(t.dataset.ms) + drift());
+      // Controls follow the race state without reloading the page (a reload would silence the voice).
+      for (const n of document.querySelectorAll("[data-state], [data-before-start], [data-after-start]")) {
+        n.hidden = (n.dataset.state !== undefined && !n.dataset.state.split(" ").includes(last.state))
+          || (n.hasAttribute("data-before-start") && !before) || (n.hasAttribute("data-after-start") && before);
+      }
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  // Final countdown: clips scheduled ahead on the audio clock (sample-accurate) against the shared start.
+  // Rescheduled if the start moves; cancelled if the start is cancelled, the voice switched off, or another tab
+  // of this browser became the one making sound.
+  let plan = null;  // {name: {at, source}}
+  function cancelPlan() {
+    for (const item of Object.values(plan || {})) item.source?.stop();
+    plan = null;
+  }
+  bg.setInterval(() => {
+    const ready = Sound.clipsReady && live() && startAt !== null && Sound.isSpeaker("countdown");
+    const startsIn = ready ? startAt - performance.now() : null;
+    if (!ready || startsIn > 12_000) { cancelPlan(); return; }
+    if (startsIn < -100) return;  // started: let the horn play out
+    plan ??= {};
+    const now = performance.now();
+    for (const [name, before] of COUNTDOWN_CLIPS) {
+      const at = startAt - before, item = plan[name];
+      if (item && (Math.abs(item.at - at) <= 5 || item.at - now <= 250)) continue;  // on time, or about to play
+      item?.source?.stop();
+      plan[name] = {at, source: Sound.playAt(name, at, {maxLateMs: name === "start-horn" ? 400 : 120, channel: "countdown"})};
+    }
+  }, 100);
+
+  // Countdown voice: timers keep running in background tabs, unlike animation frames. A call that comes up
+  // while the browser still blocks sound (no click on the page yet) waits; after a click within 20 s it is
+  // said with the real time left.
+  const spokenLeft = ms => {
+    const s = Math.round(ms / 1000), m = Math.floor(s / 60), r = s % 60;
+    return [m && `${m} minute${m > 1 ? "s" : ""}`, r && `${r} second${r > 1 ? "s" : ""}`].filter(Boolean).join(" ");
+  };
+  const spokenAbout = ms => (ms >= 120_000 ? `${Math.round(ms / 60_000)} minutes` : spokenLeft(ms));
+  let called = new Set(), timeSaid = new Set(), calledFor = null;
+  bg.setInterval(() => {
+    const elapsed = elapsedNow();
+    if (!Sound.unlocked || !live() || elapsed === null) return;
+    const startsIn = -elapsed, what = last.spoken_name;
+    const key = `${last.id} ${last.start_time}`;
+    if (calledFor !== key) {  // a new start (set, rescheduled, or the monitor moved on to the next race)
+      called = new Set(); timeSaid = new Set(); calledFor = key;
+      if (startsIn > ANNOUNCE_START_FROM_MS) {  // "Final B2 starts at 14:40, in 7 minutes"; no time call right after it
+        for (const [at] of COUNTDOWN_CALLS) if (at >= startsIn - 30_000) timeSaid.add(at);
+        Sound.say(`${what} starts at ${last.start_time.slice(0, 5)}, in ${spokenAbout(startsIn)}`, {priority: true, channel: "countdown"});
+      }
+    }
+    for (const [at, time, message, until] of COUNTDOWN_CALLS) {
+      if (called.has(at) || startsIn > at + SPEECH_LEAD_MS) continue;
+      called.add(at);
+      const late = at - startsIn;
+      // The time only on time (up to 20 s late). A message as long as it holds, e.g. when the monitor still showed
+      // the last race's results at 5 minutes, or sound was allowed late: drivers and marshals to their positions until
+      // the track opens, the track open until 30 s before the start.
+      const timeCall = time !== null && late <= 20_000 && !timeSaid.has(at)
+        && (late > 2_000 ? spokenLeft(startsIn) : time);
+      const text = [timeCall, startsIn > until && message].filter(Boolean).join(". ");
+      if (text) Sound.say(text, {priority: true, channel: "countdown"});
+    }
+  }, 100);
+
+  // ---- Race announcements (the page's "race" voice option) ----
+  const voiceOn = () => Sound.unlocked;  // race announcements are always on
+  // The top of the order, for the half-time and last-minute calls: "Leading Ann, then Bob, then Carl."
+  const topThree = data => {
+    const ranked = data.standings.filter(s => (data.mode === "quali" ? s.quali_ms !== null : s.laps > 0)).slice(0, 3);
+    return ranked.length ? ` Leading ${ranked.map(s => s.name).join(", then ")}.` : "";
+  };
+  // Time-limited race or qualifying: time left, and at half time and with 1 minute left the top three too. A half
+  // time close to another call takes its place ("Half time, 1 minute remaining" in a 2-minute race).
+  const timeCalls = duration => {
+    const calls = [[300_000, "5 minutes remaining", false], [120_000, "2 minutes remaining", false],
+                   [60_000, "1 minute remaining", true], [0, "Time's up", false]]
+      .filter(([at]) => !at || duration > at + 5000);  // none due at the very start
+    const half = Math.round(duration / 2000) * 1000;
+    if (duration >= 60_000) {
+      const near = calls.find(([at]) => at && Math.abs(at - half) < 20_000);
+      if (near) { near[1] = `Half time, ${near[1]}`; near[2] = true; } else calls.push([half, `Half time, ${spokenLeft(half)} remaining`, true]);
+    }
+    return calls;
+  };
+  let timeCalled = new Set(), timeCalledFor = null;
+  bg.setInterval(() => {
+    const elapsed = elapsedNow();
+    if (!voiceOn() || !last || last.state !== "running" || last.mode === "laps" || elapsed === null || elapsed < 0) return;
+    if (timeCalledFor !== last.start_time) { timeCalled = new Set(); timeCalledFor = last.start_time; }
+    const left = last.duration_ms - elapsed;
+    for (const [at, text, withOrder] of timeCalls(last.duration_ms)) {
+      if (timeCalled.has(at) || left > at) continue;
+      timeCalled.add(at);
+      if (at - left > 3000) continue;  // missed while the page was closed
+      Sound.say(text + (withOrder ? `.${topThree(last)}` : ""), {priority: true, channel: "race"});
+    }
+  }, 250);
+  // Laps race: halfway (the leader at half the laps) and about a minute from the end (the leader's laps to go at
+  // their average lap), each with the top three.
+  let lapCalls = new Set(), lapCallsFor = null;
+
+  // Leaders, best times and finishers: each update is compared with the previous one.
+  let previous = null;
+  function announce(data) {
+    const was = previous;
+    previous = data;
+    if (!was || was.start_time !== data.start_time || data.state !== "running" || !voiceOn()) return;
+    const quali = data.mode === "quali", time = ms => Sound.spokenTime(ms, false);
+    const fastest = rows => Math.min(...rows.map(s => s.best_ms ?? Infinity));
+    const oldLeader = leaderOf(was), newLeader = leaderOf(data);
+    const sessionBest = fastest(data.standings), newSessionBest = sessionBest < fastest(was.standings);
+    const before = Object.fromEntries(was.standings.map(s => [s.transponder, s]));
+    const lines = [], finishes = [];
+
+    const ordered = [];  // calls with the top three: never dropped
+    if (data.mode === "laps") {  // the leader's laps to go
+      if (lapCallsFor !== data.start_time) { lapCalls = new Set(); lapCallsFor = data.start_time; }
+      const most = rows => Math.max(0, ...rows.map(s => s.laps));
+      const laps = most(data.standings), togo = data.target_laps - laps, lead = newLeader;
+      if (laps > most(was.standings) && togo > 0) {
+        let call = togo === 1 ? "Last lap!" : togo === 5 || togo === 2 ? `${togo} laps to go` : "";
+        if (data.target_laps >= 4 && laps >= Math.ceil(data.target_laps / 2) && !lapCalls.has("half")) {
+          lapCalls.add("half");
+          ordered.push(`Halfway${call ? `, ${call.replace("!", "")}` : ""}.${topThree(data)}`);
+          call = "";
+        } else if (togo >= 2 && lead && lead.laps >= 2 && lead.last_ms && !lapCalls.has("minute")  // lap 1 starts from the grid
+                   && 30_000 < togo * lead.last_ms && togo * lead.last_ms <= 60_000) {
+          lapCalls.add("minute");
+          ordered.push(`About 1 minute to go, ${togo} laps.${topThree(data)}`);
+          call = "";
+        }
+        if (call) lines.push(call);
+      }
+    }
+    for (const s of data.standings) {
+      const o = before[s.transponder];
+      if (!o) continue;
+      const leads = newLeader && newLeader.transponder === s.transponder;
+      const tookLead = leads && (!oldLeader || oldLeader.transponder !== s.transponder);
+      const fastest = s.laps > o.laps && newSessionBest && s.best_ms === sessionBest;
+      const finished = s.finished && !o.finished;
+      if (quali) {  // short calls: finished, a driver's best lap (after their first one, or the fastest overall), the lead
+        const best = s.laps > o.laps && (fastest || (o.best_ms !== null && s.best_ms < o.best_ms));
+        if (finished) finishes.push(`${s.name} finished` + (best ? `, best lap ${time(s.best_ms)}` : ""));
+        else if (best) lines.push(`${s.name} best lap ${time(s.best_ms)}`);
+        if (tookLead) lines.push(`${s.name} leads qualification`);
+        continue;
+      }
+      // A driver's first lap in a race includes the start: no fastest-lap call for it.
+      const fastestCall = fastest && s.laps > 1;
+      if (finished) {
+        finishes.push(`${s.name} finished, ` + (s.position === 1 ? "wins the race!" : `position ${s.position}`)
+          + (fastestCall ? `, fastest lap ${time(s.best_ms)}` : ""));
+        continue;
+      }
+      const parts = [];
+      if (fastestCall) parts.push(`fastest lap, ${time(s.best_ms)}`);
+      // The first driver to complete lap 1 leads the race: announced as such, later changes as "takes the lead".
+      if (tookLead) parts.push(oldLeader ? "takes the lead" : "leads after the first lap");
+      if (parts.length) lines.push(`${s.name}, ${parts.join(", ")}`);
+    }
+    // Finish and order calls are never dropped; other announcements are skipped while too many are still waiting.
+    for (const line of [...ordered, ...finishes]) Sound.say(line, {channel: "race"});
+    for (const line of lines) if (Sound.backlog < 4) Sound.say(line, {channel: "race"});
+  }
+
+  function banner(data) {
+    const b = el.banner, quali = data.mode === "quali";
+    const rule = `best ${data.quali_laps} ${data.quali_consecutive ? "consecutive " : ""}lap${data.quali_laps > 1 ? "s" : ""}`;
+    if (data.state !== "ready" && data.state !== "finished" && !data.decoder.online) {
+      b.className = "banner warn"; b.textContent = "⚠ Decoder offline: passings are not being received!";
+    } else if (data.state === "scheduled") {
+      const startsIn = -(elapsedNow() ?? -Infinity);  // the calls of the countdown voice, also on screen
+      const call = startsIn <= TRACK_OPEN_MS ? ` · ${TRACK_OPEN}` : startsIn <= POSITIONS_MS ? ` · ${POSITIONS}` : "";
+      b.className = "banner ready"; b.textContent = `⏱ ${data.spoken_name} starts at ${data.start_time.slice(0, 5)}${call}`;
+    } else if (data.state === "ready") {
+      b.className = data.decoder.clock_ready ? "banner ready" : "banner warn";
+      b.textContent = !data.decoder.clock_ready ? "Decoder clock not synced: check the decoder connection and that the collector is running."
+        : data.planned ? `Next: ${data.spoken_name} · planned ${data.planned}`
+          + (data.grid_source ? ` · grid from ${data.grid_source}` : "")
+        : quali ? `Qualifying ready: ranked on ${rule}. Go out any time: your timing starts at your first crossing.`
+        : data.grid_source ? `Ready. Starting grid from ${data.grid_source}.` : "Ready. Waiting for the start.";
+    } else if (data.state === "finished") {
+      b.className = "banner finished"; b.textContent = quali ? "🏁 Qualifying finished. Final order" : "🏁 Race finished. Final results";
+    } else if (data.flag) {
+      b.className = "banner flag";
+      b.innerHTML = `<span>🏁 ${quali ? "Time's up: your current lap is the last one counted" : "Finish: everyone finishes on their next crossing"}</span>`;
+    } else {
+      b.className = "banner racing";
+      b.textContent = quali ? `Qualifying · ${rule} · go out any time`
+        : data.mode === "laps" ? `Racing · first to ${data.target_laps} laps` : "Racing · time + finish lap";
+    }
+  }
+
+  function columns(data) {
+    const sessionBest = Math.min(...data.standings.map(s => s.best_ms ?? Infinity));
+    const lap = (ms, s) => {
+      if (ms === null) return "–";
+      const cls = ms === sessionBest ? "sb" : ms === s.best_ms ? "pb" : "";
+      return `<span class="${cls}">${fmtTime(ms)}</span>`;
+    };
+    // Racing: the running lap, or "stopped?" after 5 minimum laps without crossing; over: 🏁, or DNF / DNS.
+    const current = s => s.stalled ? '<span class="stopped" title="No crossing for 5 minimum laps">stopped?</span>'
+      : s.current_lap_ms !== null ? `<span class="tick" data-ms="${s.current_lap_ms}">${fmtRun(s.current_lap_ms)}</span>`
+      : s.status ? `<span class="pill status" title="${s.status === "DNS" ? "Did not start: never crossed the line" : "Did not finish: no crossing after the flag"}">${s.status}</span>`
+      : s.finished ? "🏁" : "";
+    const beforeStart = data.state === "ready" || data.state === "scheduled", grid = beforeStart && data.grid_source;
+    const ranked = s => (data.mode === "quali" ? s.quali_ms !== null : s.laps > 0);
+    const pos = s => {
+      if (s.position) return `<span class="pos-badge ${ranked(s) && s.position <= 3 ? "p" + s.position : ""}">${s.position}</span>`;
+      return grid && s.grid ? `<span class="pos-badge grid">${s.grid}</span>` : '<span class="pos-badge none">–</span>';
+    };
+    const name = s => (el.driverLinks
+      ? `<button type="button" class="driver-link" data-transponder="${esc(s.transponder)}" title="Lap times of ${esc(s.name)}">${esc(s.name)}</button>`
+      : (el.colors ? driverBar(s.transponder) : "") + esc(s.name));
+    // Flags and car brands in their own column right after the name, so they line up; none when no driver has either.
+    const brands = data.standings.some(s => s.brand || s.country) ? [["", s => driverMarks(s, true), "brand"]] : [];
+    const numbers = el.numbers === false ? [] : [["No.", s => esc(s.number), "no"]];  // none on the monitor
+    const head = [[grid ? "Grid" : "Pos", pos, "pos"], ...numbers, ["Name", name, "name"], ...brands,
+                  ["Laps", s => s.laps, "num laps"]];
+    if (data.mode === "quali") {
+      const label = `Best ${data.quali_laps}${data.quali_consecutive ? " consec." : ""}`;
+      return [...head,
+        ["Current lap", current, "num cur"], ["Last lap", s => lap(s.last_ms, s), "num"], ["Best lap", s => lap(s.best_ms, s), "num"],
+        [label, s => s.quali_ms !== null ? fmtTime(s.quali_ms) : `<span class="muted">${s.laps}/${data.quali_laps}</span>`, "num qual"],
+        ["Laps used", s => s.quali_laps_used.map(n => "L" + n).join(" + "), "used"],
+        ["Gap", s => esc(s.gap), "num gap"]];
+    }
+    return [...head,
+      ["Total", s => fmtTime(s.total_ms), "num"], ["Gap", s => esc(s.gap), "num gap"],
+      ["Current lap", current, "num cur"], ["Last lap", s => lap(s.last_ms, s), "num"], ["Best lap", s => lap(s.best_ms, s), "num"]];
+  }
+
+  // ---- New leader celebration ----
+  // When the lead changes hands while running, the new leader's row glows and a "NEW LEADER" toast slides in.
+  // Not on page load, not for the session's first leader (nobody led before), not outside a running session.
+  // A lead change during a celebration takes it over (new name, glow moves) without starting the toast again.
+  const toast = Object.assign(document.createElement("div"), {className: "lead-toast"});
+  toast.setAttribute("role", "status");
+  document.body.append(toast);
+  let leaderKey, lastStart, cheer = null, toastTimer;  // cheer: {key, until} on the performance.now() clock
+
+  function watchLeader(data) {
+    const lead = leaderOf(data), key = lead ? String(lead.transponder) : null, was = leaderKey;
+    const sameSession = lastStart === data.start_time;
+    leaderKey = key; lastStart = data.start_time;
+    if (!was || !key || key === was || !sameSession || data.state !== "running") return;
+    const now = performance.now(), takeover = cheer && now < cheer.until;
+    cheer = {key, until: now + NEW_LEADER_MS};
+    const detail = data.mode === "quali"
+      ? `${fmtTime(lead.quali_ms)} · best ${data.quali_laps} lap${data.quali_laps > 1 ? "s" : ""}` : `lap ${lead.laps}`;
+    toast.innerHTML = `<span class="crown" aria-hidden="true">👑</span><span><span class="kicker">New leader</span>`
+      + `<span class="who">${lead.number && el.numbers !== false ? `<span class="no">#${esc(lead.number)}</span> ` : ""}${esc(lead.name)}</span>`
+      + `<span class="detail">${detail}</span></span>`;
+    if (!takeover) { toast.classList.remove("show"); void toast.offsetWidth; }
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("show"), NEW_LEADER_MS);
+  }
+
+  // Rows keyed by transponder and updated in place: positions glide (FLIP), a completed lap flashes the laps cell.
+  let headHtml = "";
+  function board(data) {
+    watchLeader(data);
+    const cols = columns(data), now = performance.now();
+    const head = "<tr>" + cols.map(([h, , c]) => `<th class="${c}">${esc(h)}</th>`).join("") + "</tr>";
+    if (head !== headHtml) el.table.tHead.innerHTML = headHtml = head;
+    for (const s of data.standings) {
+      if (prevLaps[s.transponder] !== undefined && prevLaps[s.transponder] !== s.laps) lapAt[s.transponder] = now;
+    }
+    const cheering = cheer && now < cheer.until ? cheer.key : null;
+    keyedRows(el.table.tBodies[0], data.standings, s => s.transponder,
+      s => cols.map(([, f, c]) => [c === "num laps" && now - (lapAt[s.transponder] ?? -Infinity) < 1200 ? c + " lap-flash" : c, String(f(s))]),
+      s => { const k = String(s.transponder); return (k === leaderKey ? "leader" : "") + (k === cheering ? " new-leader" : "") + (s.stalled ? " stalled" : ""); },
+      `<tr><td colspan="${cols.length}" class="muted">No competitors. Add some first.</td></tr>`);
+    prevLaps = Object.fromEntries(data.standings.map(s => [s.transponder, s.laps]));
+  }
+
+  function crossings(data) {
+    el.crossings.innerHTML = data.crossings.map(c => {
+      const who = c.name ? esc(c.name) : `${esc(c.transponder)} <a href="${esc(c.assign_url)}">assign…</a>`;
+      const lapTxt = c.kind === "lap" ? `L${c.lap_number} · ${fmtTime(c.lap_ms)}` : `<span class="muted">${KIND[c.kind]}</span>`;
+      return `<tr class="${c.kind === "lap" ? "" : "ignored"}"><td>${esc(c.time)}</td><td>${who}</td><td class="num">${lapTxt}</td></tr>`;
+    }).join("") || '<tr><td colspan="3" class="muted">No crossings yet</td></tr>';
+  }
+
+  // `url` may be a function: the monitor moves from race to race (a new race starts afresh) and shows training
+  // in between (no url: polling pauses and the voice has nothing to say).
+  const current = () => {
+    const target = typeof url === "function" ? url() : url;
+    if (!target) last = previous = null;
+    return target;
+  };
+  const refresh = poll(current, (data, timing) => {
+    if (last && data.id !== last.id) {
+      prevLaps = {}; lapAt = {}; previous = null; leaderKey = undefined; lastStart = undefined; headHtml = "";
+      startAt = null; startRtt = Infinity; cancelPlan();
+      el.table.tBodies[0].replaceChildren();  // new rows in place, no glide from the previous race's order
+    }
+    // The finish bell when the race ends (End, or the automatic end once everyone has finished): on the always-on
+    // countdown channel, so one tab of this race rings it.
+    if (last && last.id === data.id && last.state === "running" && data.state === "finished") {
+      Sound.playAt("finish-bell", performance.now(), {maxLateMs: 2000, channel: "countdown"});
+    }
+    sample(data, timing);
+    el.onData?.(data);
+    fun(data);
+    announce(data);
+    banner(data);
+    board(data);
+    if (el.crossings) crossings(data);
+  });
+  return refresh;
+}
+</script>
