@@ -5,6 +5,9 @@ association (for example an RC racing club) to run its own training sessions, ra
 permitted purpose, also when it charges entry or membership fees to cover its costs. This permission does not
 cover selling the software, offering it as a paid service, or running events for profit.
 
+The Skanderborg RC logo (gfx/skanderborg.jpeg) is not part of the software and is not licensed under these terms:
+all rights reserved.
+
 ---
 
 # PolyForm Noncommercial License 1.0.0
